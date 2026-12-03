@@ -4,31 +4,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:scaleX="1.75"
-        android:scaleY="1.75"
-        android:translateX="33"
-        android:translateY="33">
-        <path
-            android:fillColor="#00000000"
-            android:strokeColor="#FFD166"
-            android:strokeWidth="1.8"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M6.2 3.4h7.4l4.2 4.2v12a2 2 0 0 1-2 2H6.2a2 2 0 0 1-2-2V5.4a2 2 0 0 1 2-2z" />
-        <path
-            android:fillColor="#00000000"
-            android:strokeColor="#FFD166"
-            android:strokeWidth="1.8"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M13.6 3.4v4.4h4.4" />
-        <path
-            android:fillColor="#00000000"
-            android:strokeColor="#FFD166"
-            android:strokeWidth="1.8"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M8.2 12.2h6.6M8.2 15.8h4.6" />
-    </group>
+    <path
+        android:fillColor="#945E00"
+        android:pathData="M37,30 H60 L73,43 V74 A4.5,4.5 0 0,1 68.5,78.5 H37 A4.5,4.5 0 0,1 32.5,74 V34.5 A4.5,4.5 0 0,1 37,30 Z" />
+    <path
+        android:fillColor="#D99B26"
+        android:pathData="M60,30 V39.5 A3.5,3.5 0 0,0 63.5,43 H73 Z" />
+    <path
+        android:fillColor="#FEF3D2"
+        android:pathData="M41.9,51H61.1A1.9,1.9 0 0,1 63,52.9V52.9A1.9,1.9 0 0,1 61.1,54.8H41.9A1.9,1.9 0 0,1 40,52.9V52.9A1.9,1.9 0 0,1 41.9,51Z" />
+    <path
+        android:fillColor="#FEF3D2"
+        android:fillAlpha="0.72"
+        android:pathData="M41.9,59.5H61.1A1.9,1.9 0 0,1 63,61.4V61.4A1.9,1.9 0 0,1 61.1,63.3H41.9A1.9,1.9 0 0,1 40,61.4V61.4A1.9,1.9 0 0,1 41.9,59.5Z" />
+    <path
+        android:fillColor="#FEF3D2"
+        android:fillAlpha="0.72"
+        android:pathData="M41.9,68H52.1A1.9,1.9 0 0,1 54,69.9V69.9A1.9,1.9 0 0,1 52.1,71.8H41.9A1.9,1.9 0 0,1 40,69.9V69.9A1.9,1.9 0 0,1 41.9,68Z" />
 </vector>
