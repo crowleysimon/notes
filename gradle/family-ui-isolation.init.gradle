@@ -1,0 +1,16 @@
+// family/ui is a source included build shared by several sibling apps. Each
+// app's Gradle invocation writes into (and cleans) family/ui/family-ui/build,
+// so a clean in one app can delete classes while another app's lint is reading
+// them. Lint then crashes with a FileNotFoundException for a class that was
+// never stale, and the whole app gate fails.
+//
+// Give this checkout its own build directory for that included build so its
+// outputs cannot be removed by another app. The real family/ui checkout keeps
+// its shared build directory for its own gate.
+gradle.beforeProject { project ->
+    if (project.gradle.parent != null && project.rootProject.name == "family-ui-build") {
+        def mainRoot = project.gradle.parent.rootProject.projectDir
+        def modulePath = project.path == ":" ? "root" : project.path.substring(1).replace(':', '/')
+        project.layout.buildDirectory.set(new File(mainRoot, ".gradle/family-ui-build/" + modulePath))
+    }
+}

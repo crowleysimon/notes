@@ -1,0 +1,166 @@
+package com.crowleysimon.notes.ui.screens.find
+
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.lifecycle.viewModelScope
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.crowleysimon.notes.data.NotesDatabase
+import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.ui.nav.AppController
+import com.crowleysimon.notes.ui.nav.Navigator
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class FindScreenTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private lateinit var database: NotesDatabase
+    private lateinit var repository: NotesRepository
+    private lateinit var controller: AppController
+    private val viewModels = mutableListOf<FindViewModel>()
+
+    private val clock = Clock.fixed(Instant.parse("2026-09-11T10:00:00Z"), ZoneId.of("UTC"))
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, NotesDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .build()
+        repository = NotesRepository(database.notesDao(), clock)
+        controller = AppController(Navigator())
+    }
+
+    @After
+    fun tearDown() {
+        runBlocking {
+            viewModels.forEach { vm ->
+                vm.viewModelScope.cancel()
+                vm.viewModelScope.coroutineContext[Job]?.join()
+            }
+        }
+        database.close()
+    }
+
+    @Test
+    fun `up from the first result returns focus to the query field`() {
+        runBlocking { repository.createTextNote("Wifi password is hunter2") }
+        val viewModel = FindViewModel(repository).also { viewModels += it }
+        composeRule.setContent {
+            FindScreen(
+                controller = controller,
+                onOpenNote = {},
+                onClose = {},
+                viewModel = viewModel,
+            )
+        }
+
+        // The query field takes focus on entry, which disables hardware shortcuts.
+        composeRule.runOnIdle { assertFalse(controller.hardwareShortcutsEnabled) }
+
+        viewModel.setQuery("hunter")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("Wifi password is hunter2")).fetchSemanticsNodes().size == 1
+        }
+
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.runOnIdle { assertTrue(controller.hardwareShortcutsEnabled) }
+
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.runOnIdle { assertFalse(controller.hardwareShortcutsEnabled) }
+    }
+
+    @Test
+    fun `a query with no hits shows the empty message and hides the Open hint`() {
+        runBlocking { repository.createTextNote("Wifi password is hunter2") }
+        val viewModel = FindViewModel(repository).also { viewModels += it }
+        composeRule.setContent {
+            FindScreen(
+                controller = controller,
+                onOpenNote = {},
+                onClose = {},
+                viewModel = viewModel,
+            )
+        }
+
+        viewModel.setQuery("empty")
+
+        // The seeded note does not contain "empty", so the pane must say so
+        // rather than stay blank.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("No notes match")).fetchSemanticsNodes().size == 1
+        }
+        composeRule.onNodeWithText("No notes match").assertIsDisplayed()
+        // With nothing to open, the OK hint must not be drawn at all.
+        composeRule.onNodeWithText("Open").assertDoesNotExist()
+    }
+
+    @Test
+    fun downFromNonMatchingQueryFocusesResultsAndBackCloses() {
+        runBlocking { repository.createTextNote("Wifi password is hunter2") }
+        val viewModel = FindViewModel(repository).also { viewModels += it }
+        var closed = 0
+        composeRule.setContent {
+            FindScreen(
+                controller = controller,
+                onOpenNote = {},
+                onClose = { closed++ },
+                viewModel = viewModel,
+            )
+        }
+
+        val field = composeRule.onNode(hasSetTextAction())
+        field.assertIsFocused()
+        field.performTextReplacement("empty")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("No notes match")).fetchSemanticsNodes().size == 1
+        }
+
+        // While the IME owns the field, Back erases; only the way out is promised.
+        composeRule.onNodeWithText("Results").assertIsDisplayed()
+        composeRule.onNodeWithText("Close").assertDoesNotExist()
+
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+
+        field.assertIsNotFocused()
+        composeRule.runOnIdle { assertTrue(controller.hardwareShortcutsEnabled) }
+        // Focus left the field, so the non-obvious field-exit hint is gone and
+        // the hint bar hides rather than showing obvious OK/Back hints.
+        composeRule.onNodeWithText("Results").assertDoesNotExist()
+        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
+
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+    }
+}

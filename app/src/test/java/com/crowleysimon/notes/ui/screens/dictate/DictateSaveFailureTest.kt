@@ -1,0 +1,302 @@
+package com.crowleysimon.notes.ui.screens.dictate
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ComposeUiTestConfig
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.lifecycle.viewModelScope
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.crowleysimon.notes.R
+import com.crowleysimon.notes.data.NoteEntity
+import com.crowleysimon.notes.data.NotesDao
+import com.crowleysimon.notes.data.NotesDatabase
+import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.reminders.ReminderCleanup
+import com.crowleysimon.notes.reminders.ReminderNotifications
+import com.crowleysimon.notes.testing.FakeReminderScheduler
+import com.crowleysimon.notes.testing.FakeVoiceCapture
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+
+/**
+ * A save that hangs or throws must never leave the screen stuck on "Saving…"
+ * with no way out. The watchdog turns a hung write into the same retryable
+ * state as a thrown one, and Back leaves that state instead of doing nothing.
+ */
+@RunWith(RobolectricTestRunner::class)
+class DictateSaveFailureTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>(
+        ComposeUiTestConfig(inputMode = InputMode.Keyboard),
+    )
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    private lateinit var database: NotesDatabase
+    private lateinit var dao: ControllableNotesDao
+    private lateinit var repository: NotesRepository
+    private lateinit var voice: FakeVoiceCapture
+    private lateinit var viewModel: DictateViewModel
+    private var backPresses = 0
+
+    private val clock = Clock.fixed(Instant.parse("2026-09-11T10:00:00Z"), ZoneId.of("UTC"))
+
+    @Before
+    fun setUp() {
+        shadowOf(context as Application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        database = Room.inMemoryDatabaseBuilder(context, NotesDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .build()
+        dao = ControllableNotesDao(database.notesDao())
+        repository = NotesRepository(dao, clock)
+        voice = FakeVoiceCapture()
+        viewModel = DictateViewModel(
+            repository,
+            voice,
+            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context)),
+        )
+        backPresses = 0
+    }
+
+    @After
+    fun tearDown() {
+        viewModel.viewModelScope.cancel()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        database.close()
+    }
+
+    private fun setScreen() {
+        composeRule.setContent {
+            DictateScreen(
+                appendToNoteId = null,
+                onDone = {},
+                onOpenEdit = {},
+                onBack = { backPresses++ },
+                viewModel = viewModel,
+            )
+        }
+    }
+
+    private fun speak(text: String) {
+        composeRule.runOnIdle { voice.emit(text) }
+        composeRule.waitForIdle()
+    }
+
+    private fun stopAndSave() {
+        composeRule.runOnIdle { viewModel.stopAndSave(null) }
+        composeRule.waitForIdle()
+    }
+
+    private fun pressBack() {
+        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `a hung save leaves Saving after the watchdog and Back closes`() {
+        dao.writes = WriteBehaviour.Hang
+        setScreen()
+        speak("Hung note")
+        stopAndSave()
+
+        assertTrue(viewModel.mode.value is CaptureMode.Saving)
+        composeRule.onNodeWithText(context.getString(R.string.dictate_saving)).assertIsDisplayed()
+
+        // The five-second watchdog is the only thing that fires here: the fake
+        // DAO never returns, so without it the mode would stay Saving forever.
+        composeRule.waitUntil(timeoutMillis = 8_000) {
+            composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
+        assertFalse("the watchdog must move off Saving", viewModel.mode.value is CaptureMode.Saving)
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        composeRule.onNodeWithText("Discard").assertIsDisplayed()
+
+        // Back used to be swallowed while Saving; once the watchdog has fired
+        // it must discard the stuck save and leave the screen.
+        pressBack()
+
+        assertEquals(1, backPresses)
+        assertTrue(viewModel.mode.value is CaptureMode.Listening)
+    }
+
+    @Test
+    fun `a throwing save leaves Saving and offers retry and discard`() {
+        dao.writes = WriteBehaviour.ThrowOnce
+        setScreen()
+        speak("Throwing note")
+        stopAndSave()
+
+        assertFalse(viewModel.mode.value is CaptureMode.Saving)
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        composeRule.onNodeWithText("Discard").assertIsDisplayed()
+    }
+
+    @Test
+    fun `failed save actions show a selected state and move it with the keypad`() {
+        dao.writes = WriteBehaviour.ThrowOnce
+        setScreen()
+        speak("Choose carefully")
+        stopAndSave()
+
+        // Retry is the default, but Discard must be visibly its own action and
+        // not a label lost on the primary container (1.24:1 in the dark scheme).
+        composeRule.onNodeWithText("Retry").assertIsSelected()
+        composeRule.onNodeWithText("Discard").assertIsNotSelected()
+
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+
+        composeRule.onNodeWithText("Retry").assertIsNotSelected()
+        composeRule.onNodeWithText("Discard").assertIsSelected()
+    }
+
+    @Test
+    fun `retry after a failed save stores the note`() {
+        dao.writes = WriteBehaviour.ThrowOnce
+        setScreen()
+        speak("Try again")
+        stopAndSave()
+
+        composeRule.onNodeWithText("Retry").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(context.getString(R.string.dictate_saved))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val notes = runBlocking { repository.observeNotes().first() }
+        assertEquals(1, notes.size)
+        assertEquals("Try again", notes[0].title)
+    }
+
+    @Test
+    fun `Back after a failed save closes the screen instead of doing nothing`() {
+        dao.writes = WriteBehaviour.ThrowOnce
+        setScreen()
+        speak("Back me out")
+        stopAndSave()
+
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+
+        pressBack()
+
+        assertEquals(1, backPresses)
+        assertTrue(viewModel.mode.value is CaptureMode.Listening)
+    }
+
+    @Test
+    fun `Discard after a failed save closes the screen`() {
+        dao.writes = WriteBehaviour.ThrowOnce
+        setScreen()
+        speak("Throw it away")
+        stopAndSave()
+
+        // The write runs off the main dispatcher, so the failed-save row can
+        // arrive after stopAndSave's waitForIdle returns. Wait until the action
+        // is actually queryable before clicking it.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Discard").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Discard").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, backPresses)
+        assertTrue(viewModel.mode.value is CaptureMode.Listening)
+    }
+
+    @Test
+    fun `a throwing typed note fallback leaves Saving and retry creates and opens it`() {
+        dao.writes = WriteBehaviour.ThrowOnce
+        val openedId = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        setScreen()
+        speak("Typed fallback")
+        composeRule.runOnIdle { viewModel.createTypedNote { openedId.set(it) } }
+        composeRule.waitForIdle()
+
+        assertTrue("throwing createTypedNote must land on SaveFailed", viewModel.mode.value is CaptureMode.SaveFailed)
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Retry").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            openedId.get() != null
+        }
+
+        val notes = runBlocking { repository.observeNotes().first() }
+        assertEquals(1, notes.size)
+        assertEquals(notes[0].id, openedId.get())
+        assertEquals("Typed fallback", notes[0].title)
+    }
+
+    @Test
+    fun `a hung typed note fallback leaves Saving after the watchdog and Back closes`() {
+        dao.writes = WriteBehaviour.Hang
+        setScreen()
+        composeRule.runOnIdle { viewModel.createTypedNote { } }
+        composeRule.waitForIdle()
+
+        assertTrue(viewModel.mode.value is CaptureMode.Saving)
+        composeRule.waitUntil(timeoutMillis = 8_000) {
+            composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(viewModel.mode.value is CaptureMode.SaveFailed)
+        pressBack()
+        assertEquals(1, backPresses)
+        assertTrue(viewModel.mode.value is CaptureMode.Listening)
+    }
+
+    private enum class WriteBehaviour { Delegate, Hang, ThrowOnce }
+
+    /**
+     * Wraps the real Room DAO so the repository and every query stay real; only
+     * the note write is made to hang or fail, which is where the save can wedge.
+     */
+    private class ControllableNotesDao(
+        private val delegate: NotesDao,
+    ) : NotesDao by delegate {
+        var writes = WriteBehaviour.Delegate
+
+        override suspend fun upsertNote(note: NoteEntity) {
+            when (writes) {
+                WriteBehaviour.Delegate -> delegate.upsertNote(note)
+                WriteBehaviour.Hang -> awaitCancellation()
+                WriteBehaviour.ThrowOnce -> {
+                    writes = WriteBehaviour.Delegate
+                    throw IllegalStateException("simulated write failure")
+                }
+            }
+        }
+    }
+}

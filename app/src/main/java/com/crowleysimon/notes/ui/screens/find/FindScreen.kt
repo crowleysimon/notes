@@ -1,0 +1,191 @@
+package com.crowleysimon.notes.ui.screens.find
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.crowleysimon.notes.R
+import com.crowleysimon.family.ui.components.DpadList
+import com.crowleysimon.family.ui.components.EmptyState
+import com.crowleysimon.family.ui.components.FocusableRow
+import com.crowleysimon.family.ui.components.Hint
+import com.crowleysimon.family.ui.components.HintBar
+import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.notes.ui.nav.AppController
+
+@Composable
+fun FindScreen(
+    controller: AppController,
+    onOpenNote: (String) -> Unit,
+    onClose: () -> Unit,
+    viewModel: FindViewModel = hiltViewModel(),
+) {
+    val query by viewModel.query.collectAsStateWithLifecycle()
+    val results by viewModel.results.collectAsStateWithLifecycle()
+    var selected by remember { mutableIntStateOf(0) }
+    var fieldFocused by remember { mutableStateOf(true) }
+    val fieldFocus = remember { FocusRequester() }
+    val resultsFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        fieldFocus.requestFocus()
+    }
+    LaunchedEffect(results.size) {
+        selected = selected.coerceIn(0, results.lastIndex.coerceAtLeast(0))
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { controller.hardwareShortcutsEnabled = true }
+    }
+
+    BackHandler { onClose() }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenHeader(title = stringResource(R.string.title_find))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+        ) {
+            Text(stringResource(R.string.find_query_label), style = MaterialTheme.typography.bodyLarge)
+            BasicTextField(
+                value = query,
+                onValueChange = viewModel::setQuery,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(fieldFocus)
+                    .onFocusChanged { focusState ->
+                        fieldFocused = focusState.isFocused
+                        controller.hardwareShortcutsEnabled = !focusState.isFocused
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            event.key == Key.DirectionDown
+                        ) {
+                            resultsFocus.requestFocus()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+            )
+        }
+        if (query.isNotBlank() && results.isEmpty()) {
+            EmptyState(
+                title = stringResource(R.string.find_no_matches),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(resultsFocus)
+                    .focusable()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                            fieldFocus.requestFocus()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+            )
+        } else {
+            DpadList(
+                items = results,
+                keyOf = { it.noteId },
+                selectedIndex = selected,
+                onSelectedIndexChange = { selected = it },
+                onConfirm = { onOpenNote(it.noteId) },
+                modifier = Modifier.weight(1f),
+                focusRequester = resultsFocus,
+                autoFocus = false,
+                onVerticalMove = { index, down ->
+                    if (!down && index == 0) {
+                        fieldFocus.requestFocus()
+                        true
+                    } else {
+                        false
+                    }
+                },
+            ) { result, focused ->
+                FocusableRow(focused = focused, onClick = { onOpenNote(result.noteId) }) {
+                    Text(
+                        text = highlighted(result.title, query, MaterialTheme.colorScheme.primaryContainer),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                    )
+                    if (result.snippet.isNotBlank()) {
+                        Text(
+                            text = highlighted(result.snippet, query, MaterialTheme.colorScheme.primaryContainer),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        HintBar(
+            hints = if (fieldFocused) {
+                // Back belongs to the IME here (it erases), so promise only
+                // the way out of the field.
+                listOf(Hint("▼", stringResource(R.string.find_results)))
+            } else {
+                emptyList()
+            },
+        )
+    }
+}
+
+private fun highlighted(text: String, query: String, highlight: Color): AnnotatedString =
+    buildAnnotatedString {
+        if (query.isBlank()) {
+            append(text)
+            return@buildAnnotatedString
+        }
+        var start = 0
+        var index = text.indexOf(query, start, ignoreCase = true)
+        while (index >= 0) {
+            append(text.substring(start, index))
+            withStyle(SpanStyle(background = highlight)) {
+                append(text.substring(index, index + query.length))
+            }
+            start = index + query.length
+            index = text.indexOf(query, start, ignoreCase = true)
+        }
+        append(text.substring(start))
+    }
