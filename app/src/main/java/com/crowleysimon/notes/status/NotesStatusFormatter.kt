@@ -26,16 +26,17 @@ data class NotesStatusSnapshot(
  */
 object NotesStatusFormatter {
     const val MAX_TITLE_CHARS = 20
-    private const val FALLBACK_TITLE = "Reminder"
 
+    @JvmOverloads
     fun format(
         reminders: List<ActiveReminder>,
         nowEpochMs: Long,
         zone: ZoneId,
         locale: Locale = Locale.getDefault(),
+        fallbackTitle: String = "Reminder",
     ): NotesStatusSnapshot? {
         val next = reminders.minByOrNull { it.dueEpochMs } ?: return null
-        val cleanTitle = sanitizeTitle(next.title)
+        val cleanTitle = sanitizeTitle(next.title, fallbackTitle)
         val shortTitle = truncateTitle(cleanTitle, MAX_TITLE_CHARS)
 
         val nowZdt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowEpochMs), zone)
@@ -54,11 +55,11 @@ object NotesStatusFormatter {
         )
     }
 
-    internal fun sanitizeTitle(raw: String): String {
+    internal fun sanitizeTitle(raw: String, fallbackTitle: String = "Reminder"): String {
         val firstLine = raw.lineSequence()
             .map { it.trim() }
             .firstOrNull { it.isNotEmpty() }
-            ?: return FALLBACK_TITLE
+            ?: return fallbackTitle
         return firstLine.replace(WHITESPACE_REGEX, " ")
     }
 

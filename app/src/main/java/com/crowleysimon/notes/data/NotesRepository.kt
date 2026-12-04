@@ -52,8 +52,9 @@ data class FutureReminder(
 class DisplayTitles(
     val emptyNote: String = "(Empty note)",
     val checklist: String = "Checklist",
+    val reminder: String = "Reminder",
 ) {
-    @Inject constructor() : this(emptyNote = "(Empty note)", checklist = "Checklist")
+    @Inject constructor() : this(emptyNote = "(Empty note)", checklist = "Checklist", reminder = "Reminder")
 }
 
 @Singleton
@@ -266,6 +267,7 @@ class NotesRepository(
             reminders = activeReminders,
             nowEpochMs = clock.millis(),
             zone = clock.zone,
+            fallbackTitle = displayTitles.reminder,
         )
         statusSink.update(snapshot)
     }

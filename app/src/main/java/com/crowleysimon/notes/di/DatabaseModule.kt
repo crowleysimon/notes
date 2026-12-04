@@ -29,5 +29,6 @@ object DatabaseModule {
         DisplayTitles(
             emptyNote = context.getString(R.string.note_empty_title),
             checklist = context.getString(R.string.note_checklist_title),
+            reminder = context.getString(R.string.common_reminder),
         )
 }

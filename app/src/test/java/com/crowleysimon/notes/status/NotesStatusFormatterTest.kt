@@ -124,4 +124,34 @@ class NotesStatusFormatterTest {
         assertEquals("Reminder 11:05", blank?.text)
         assertEquals("Reminder", blank?.title)
     }
+
+    @Test
+    fun `uses provided fallback title for blank reminder titles`() {
+        val due = now.withHour(11).withMinute(5).toInstant().toEpochMilli()
+        val format = try {
+            NotesStatusFormatter::class.java.getMethod(
+                "format",
+                List::class.java,
+                Long::class.javaPrimitiveType,
+                ZoneId::class.java,
+                Locale::class.java,
+                String::class.java,
+            )
+        } catch (e: NoSuchMethodException) {
+            throw AssertionError(
+                "NotesStatusFormatter.format should accept a fallbackTitle parameter",
+                e,
+            )
+        }
+        val snapshot = format.invoke(
+            NotesStatusFormatter,
+            listOf(ActiveReminder(title = "   \n  ", dueEpochMs = due)),
+            now.toInstant().toEpochMilli(),
+            zone,
+            Locale.US,
+            "Recordatorio",
+        ) as NotesStatusSnapshot?
+        assertEquals("Recordatorio 11:05", snapshot?.text)
+        assertEquals("Recordatorio", snapshot?.title)
+    }
 }
