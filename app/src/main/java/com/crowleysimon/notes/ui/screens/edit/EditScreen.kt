@@ -39,7 +39,16 @@ import com.crowleysimon.family.ui.components.FocusableRow
 import com.crowleysimon.family.ui.components.Hint
 import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.notes.data.NoteWithItems
 import com.crowleysimon.notes.ui.nav.AppController
+import kotlinx.coroutines.flow.map
+
+/**
+ * The observed note plus whether Room has emitted at all. A null [note]
+ * before the first emission means "still loading", not "deleted": the field
+ * is empty then and Save must not rewrite or delete the stored note.
+ */
+private data class ObservedNote(val loaded: Boolean, val note: NoteWithItems?)
 
 /** Saves the draft's text and caret together, so a restored edit resumes where it left off. */
 private val EditDraftSaver: Saver<TextFieldValue, List<Any>> = Saver(
@@ -63,8 +72,13 @@ fun EditScreen(
     newItem: Boolean = false,
     viewModel: EditViewModel = hiltViewModel(),
 ) {
-    val noteFlow = remember(noteId) { viewModel.observeNote(noteId) }
-    val note by noteFlow.collectAsStateWithLifecycle(initialValue = null)
+    val noteFlow = remember(noteId) {
+        viewModel.observeNote(noteId).map { ObservedNote(loaded = true, note = it) }
+    }
+    val observed by noteFlow.collectAsStateWithLifecycle(
+        initialValue = ObservedNote(loaded = false, note = null),
+    )
+    val note = observed.note
     // The draft survives recreation and process death (family §2), so a user
     // killed mid-edit returns to their text and caret, not a reset editor
     // showing the stored body. It is scoped per (noteId, itemId): a fresh
@@ -120,11 +134,17 @@ fun EditScreen(
                     saveFailed = true
                 }
             }
+        } else if (!observed.loaded) {
+            // The note has not reached the screen yet, so the field is still
+            // empty. Saving now would rewrite (or delete) stored text the
+            // user never saw, so leave without writing: a null observation
+            // only means "deleted" once Room has emitted it.
+            onClose()
         } else {
             // Route through the view model even when the observed note is
-            // null (still loading, or deleted under the editor): it checks
-            // the repository authoritatively and reports a missing target
-            // with typed text as a failure instead of a silent close.
+            // null (deleted under the editor): it checks the repository
+            // authoritatively and reports a missing target with typed text
+            // as a failure instead of a silent close.
             viewModel.save(noteId, itemId, value.text) { saved ->
                 if (saved) {
                     onClose()

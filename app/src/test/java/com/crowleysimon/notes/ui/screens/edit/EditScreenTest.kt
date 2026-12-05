@@ -29,6 +29,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.R
+import com.crowleysimon.notes.data.NoteWithItems
+import com.crowleysimon.notes.data.NotesDao
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
@@ -39,9 +41,13 @@ import com.crowleysimon.notes.ui.nav.Navigator
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -106,7 +112,12 @@ class EditScreenTest {
         database.close()
     }
 
-    private fun setScreen(noteId: String, itemId: String? = null, newItem: Boolean = false) {
+    private fun setScreen(
+        noteId: String,
+        itemId: String? = null,
+        newItem: Boolean = false,
+        editViewModel: EditViewModel = viewModel,
+    ) {
         closed = 0
         composeRule.setContent {
             EditScreen(
@@ -115,8 +126,22 @@ class EditScreenTest {
                 controller = controller,
                 onClose = { closed++ },
                 newItem = newItem,
-                viewModel = viewModel,
+                viewModel = editViewModel,
             )
+        }
+    }
+
+    /**
+     * Holds back the note flow's first emission, so a test can act while the
+     * editor still considers the note unloaded.
+     */
+    private class GatedObserveDao(
+        private val delegate: NotesDao,
+        private val gate: CompletableDeferred<Unit>,
+    ) : NotesDao by delegate {
+        override fun observeNote(id: String): Flow<NoteWithItems?> = flow {
+            gate.await()
+            emitAll(delegate.observeNote(id))
         }
     }
 
@@ -342,6 +367,42 @@ class EditScreenTest {
             listOf("Eggs"),
             runBlocking { repository.observeNote(listId).first()!! }.activeItems.map { it.text },
         )
+    }
+
+    /**
+     * Room's flow starts as null, which also means "deleted". Save tapped
+     * before the first emission used to treat the still-empty field as a
+     * blank edit of an existing note and delete it (or wipe its body). The
+     * editor now waits for the note to load before trusting a null
+     * observation.
+     */
+    @Test
+    fun `saving before the note loads leaves the stored note untouched`() {
+        val noteId = runBlocking { repository.createTextNote("Stored body") }
+        val gate = CompletableDeferred<Unit>()
+        val loadingRepository = NotesRepository(GatedObserveDao(database.notesDao(), gate), clock)
+        val loadingViewModel = EditViewModel(
+            loadingRepository,
+            ReminderCleanup(loadingRepository, FakeReminderScheduler(), ReminderNotifications(context)),
+        ).also { viewModels += it }
+        setScreen(noteId, editViewModel = loadingViewModel)
+
+        // The screen is up, but the note has not emitted: the field is still
+        // empty and shows its placeholder, not the stored body.
+        awaitText(str(R.string.title_edit))
+        composeRule.onNodeWithText("Stored body").assertDoesNotExist()
+        composeRule.onNodeWithText("Note").assertIsDisplayed()
+
+        composeRule.onNodeWithText(str(R.string.common_save)).performClick()
+
+        // Nothing was written: the stored body survives and the note exists.
+        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        assertEquals(
+            "Stored body",
+            runBlocking { repository.getNote(noteId) }!!.note.body,
+        )
+
+        gate.complete(Unit)
     }
 
     /**
