@@ -66,6 +66,7 @@
     <string name="edit_placeholder_note">Note</string>
     <string name="edit_placeholder_item">Item</string>
     <string name="edit_save_caption">"  Save · changes are kept"</string>
+    <string name="edit_save_failed">Save failed — note not found</string>
     <string name="edit_save_and_close">Save &amp; close</string>
     <string name="hint_erase">Erase</string>
 

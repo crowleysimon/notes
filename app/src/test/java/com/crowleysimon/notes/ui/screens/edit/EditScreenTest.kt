@@ -106,7 +106,7 @@ class EditScreenTest {
         database.close()
     }
 
-    private fun setScreen(noteId: String, itemId: String? = null) {
+    private fun setScreen(noteId: String, itemId: String? = null, newItem: Boolean = false) {
         closed = 0
         composeRule.setContent {
             EditScreen(
@@ -114,6 +114,7 @@ class EditScreenTest {
                 itemId = itemId,
                 controller = controller,
                 onClose = { closed++ },
+                newItem = newItem,
                 viewModel = viewModel,
             )
         }
@@ -341,5 +342,39 @@ class EditScreenTest {
             listOf("Eggs"),
             runBlocking { repository.observeNote(listId).first()!! }.activeItems.map { it.text },
         )
+    }
+
+    /**
+     * A checklist deleted while its Add item editor is open leaves the typed
+     * item with nowhere to go. Saving must not pop as if it saved: the draft
+     * stays in the field, the editor stays open, and the failure is shown.
+     */
+    @Test
+    fun savingTypedItemForDeletedNoteKeepsDraftAndShowsFailure() {
+        val listId = runBlocking { repository.createChecklist("Shopping", listOf("Eggs")) }
+        setScreen(listId, newItem = true)
+
+        awaitText(str(R.string.title_edit_item))
+        val field = composeRule.onNode(hasSetTextAction())
+        field.performTextReplacement("Buy milk")
+        field.assertTextEquals("Buy milk")
+
+        // The parent note goes away under the open editor.
+        runBlocking { repository.deleteNote(listId) }
+
+        composeRule.onNodeWithText(str(R.string.common_save)).performClick()
+
+        // A literal, not R.string, so the test still compiles when the
+        // production string addition is reverted for the failure proof.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Save failed — note not found")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Save failed — note not found").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit-save-error").assertIsDisplayed()
+        // No false "saved" pop, and the typed text is still there to retry
+        // with or discard explicitly.
+        composeRule.runOnIdle { assertEquals(0, closed) }
+        composeRule.onNode(hasSetTextAction()).assertTextEquals("Buy milk")
     }
 }

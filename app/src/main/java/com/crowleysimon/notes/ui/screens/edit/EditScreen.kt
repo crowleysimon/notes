@@ -73,6 +73,10 @@ fun EditScreen(
         mutableStateOf(TextFieldValue())
     }
     var edited by rememberSaveable(noteId, itemId, newItem) { mutableStateOf(false) }
+    // Set only when a save reports failure (its note/item no longer exists):
+    // the editor then stays open with its draft intact and shows the error
+    // row below, instead of popping as if the typed text had been saved.
+    var saveFailed by remember(noteId, itemId, newItem) { mutableStateOf(false) }
     val stored = when {
         itemId != null -> note?.activeItems?.firstOrNull { it.id == itemId }?.text
         newItem -> null
@@ -109,15 +113,37 @@ fun EditScreen(
         if (newItem) {
             // A typed checklist Add item appends to its checklist; it must
             // never become a standalone text note.
-            viewModel.addItem(noteId, value.text) { onClose() }
-        } else if (note == null) {
-            onClose()
+            viewModel.addItem(noteId, value.text) { saved ->
+                if (saved) {
+                    onClose()
+                } else {
+                    saveFailed = true
+                }
+            }
         } else {
-            viewModel.save(noteId, itemId, value.text) { onClose() }
+            // Route through the view model even when the observed note is
+            // null (still loading, or deleted under the editor): it checks
+            // the repository authoritatively and reports a missing target
+            // with typed text as a failure instead of a silent close.
+            viewModel.save(noteId, itemId, value.text) { saved ->
+                if (saved) {
+                    onClose()
+                } else {
+                    saveFailed = true
+                }
+            }
         }
     }
 
-    BackHandler { save() }
+    // Once a failure has been shown, Back is the explicit discard: the user
+    // has seen why the text was not saved, so leaving then is not silent.
+    BackHandler {
+        if (saveFailed) {
+            onClose()
+        } else {
+            save()
+        }
+    }
 
     // The Back hint's tap has to do the erasing itself: the TT9 IME swallows
     // the real Back key while text is present, so the tappable hint is the
@@ -228,6 +254,16 @@ fun EditScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 18.dp),
         )
+        if (saveFailed) {
+            Text(
+                text = stringResource(R.string.edit_save_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .padding(horizontal = 18.dp)
+                    .testTag("edit-save-error"),
+            )
+        }
         HintBar(
             hints = if (fieldFocused) {
                 // While the caret is in the field the IME keeps OK for the
