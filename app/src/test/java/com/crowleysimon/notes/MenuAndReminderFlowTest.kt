@@ -13,6 +13,7 @@ import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -794,6 +795,35 @@ class MenuAndReminderFlowTest {
         composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("No notes match") }
         composeRule.onNodeWithText("No notes match").assertIsDisplayed()
         composeRule.onNodeWithText("Open").assertDoesNotExist()
+    }
+
+    /**
+     * Reopening Find must not resurrect the previous query: the FindViewModel is
+     * activity-scoped while Find is pushed on the custom stack, so closing after
+     * typing "milk" and reopening restored the stale query with its result already
+     * attached, and the reopened field's caret at offset 0 let the first typed key
+     * splice in front of it ("zzzmilk" -> No notes match). A reopened Find starts
+     * from an empty field, so typed keys replace rather than prepend.
+     */
+    @Test
+    fun `reopening find starts a fresh query so typed keys replace rather than prepend`() {
+        runBlocking { repository.createTextNote("Milk") }
+        press(KeyEvent.KEYCODE_POUND)
+        assertTrue("the query field must be on screen", onScreen("Find:"))
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("milk")
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Milk") }
+
+        returnToList()
+
+        press(KeyEvent.KEYCODE_POUND)
+        assertTrue("Find must be back up", onScreen("Find:"))
+        composeRule.waitForIdle()
+
+        val field = composeRule.onNode(hasSetTextAction())
+        field.performTextInput("zzz")
+        field.assertTextEquals("zzz")
     }
 
     // ---------------------------------------------------------------- settings

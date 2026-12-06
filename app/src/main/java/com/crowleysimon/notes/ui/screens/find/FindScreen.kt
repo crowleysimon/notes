@@ -33,8 +33,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -63,9 +65,19 @@ fun FindScreen(
     var fieldFocused by remember { mutableStateOf(true) }
     val fieldFocus = remember { FocusRequester() }
     val resultsFocus = remember { FocusRequester() }
+    // The field carries a TextFieldValue so a retained query seeds with a
+    // select-all selection and live typing appends at the caret instead of
+    // splicing in front of a seed (family §1).
+    var fieldDraft by remember { mutableStateOf<TextFieldValue?>(null) }
+    val fieldValue: TextFieldValue = fieldDraft ?: TextFieldValue(query, selection = TextRange(0, query.length))
 
     LaunchedEffect(Unit) {
         fieldFocus.requestFocus()
+    }
+    // The ViewModel is activity-scoped, so it outlives a closed Find; a reopened
+    // Find must start from an empty field rather than resurrect the query.
+    LaunchedEffect(Unit) {
+        viewModel.reset()
     }
     LaunchedEffect(results.size) {
         selected = selected.coerceIn(0, results.lastIndex.coerceAtLeast(0))
@@ -86,8 +98,8 @@ fun FindScreen(
         ) {
             Text(stringResource(R.string.find_query_label), style = MaterialTheme.typography.bodyLarge)
             BasicTextField(
-                value = query,
-                onValueChange = viewModel::setQuery,
+                value = fieldValue,
+                onValueChange = { fieldDraft = it; viewModel.setQuery(it.text) },
                 singleLine = true,
                 // While the IME owns OK it dispatches an editor action rather
                 // than a raw KeyEvent. Search is live, so confirming the query
@@ -119,7 +131,9 @@ fun FindScreen(
                             // query words. Type the literal digit and consume
                             // the key; a held digit consumes without appending.
                             if (isInitialPress(event.nativeKeyEvent.repeatCount)) {
-                                viewModel.setQuery(viewModel.query.value + digit)
+                                val text = fieldValue.text + digit
+                                fieldDraft = TextFieldValue(text, selection = TextRange(text.length))
+                                viewModel.setQuery(text)
                             }
                             true
                         } else if (event.key == Key.DirectionDown) {

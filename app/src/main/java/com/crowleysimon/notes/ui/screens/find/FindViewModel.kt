@@ -28,4 +28,8 @@ class FindViewModel @Inject constructor(
     fun setQuery(value: String) {
         _query.value = value
     }
+
+    fun reset() {
+        _query.value = ""
+    }
 }
