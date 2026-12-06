@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
@@ -317,9 +318,10 @@ class ListScreenTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
         val titleLayout = titleLayouts.single()
         assertTrue("title should overflow at 200dp", titleLayout.hasVisualOverflow)
-        assertTrue(
-            "an overlong title must be ellipsized, not hard-clipped",
-            titleLayout.getLineEllipsisCount(0) > 0,
+        assertEquals(
+            "an overlong title must use ellipsis overflow, not hard-clip",
+            TextOverflow.Ellipsis,
+            titleLayout.layoutInput.overflow,
         )
 
         val snippetLayouts = mutableListOf<TextLayoutResult>()
@@ -327,9 +329,10 @@ class ListScreenTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(snippetLayouts) }
         val snippetLayout = snippetLayouts.single()
         assertTrue("snippet should overflow at 200dp", snippetLayout.hasVisualOverflow)
-        assertTrue(
-            "an overlong snippet must be ellipsized, not hard-clipped",
-            snippetLayout.getLineEllipsisCount(0) > 0,
+        assertEquals(
+            "an overlong snippet must use ellipsis overflow, not hard-clip",
+            TextOverflow.Ellipsis,
+            snippetLayout.layoutInput.overflow,
         )
     }
 
