@@ -30,10 +30,13 @@ class AppController(private val navigator: Navigator) {
                 HardwareKey.Pound -> navigator.push(Screen.Find)
             }
 
-            // NoteScreen owns its hardware keys via a key override (and consumes
-            // them when the note is missing). The fallback must not navigate to a
-            // nonexistent note's editor/more/find.
-            is Screen.Note -> Unit
+            is Screen.Note -> when (key) {
+                HardwareKey.Call -> navigator.push(Screen.Edit(screen.noteId))
+                HardwareKey.Star -> navigator.push(
+                    Screen.More(MoreContext.NoteContext(screen.noteId, null)),
+                )
+                HardwareKey.Pound -> navigator.push(Screen.Find)
+            }
 
             else -> Unit
         }
