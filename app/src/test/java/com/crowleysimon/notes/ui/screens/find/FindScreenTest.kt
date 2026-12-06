@@ -6,6 +6,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.viewModelScope
@@ -21,6 +23,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.testing.holdDigitsInOrder
+import com.crowleysimon.notes.testing.pressDigitsInOrder
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.Navigator
 import java.time.Clock
@@ -129,6 +133,44 @@ class FindScreenTest {
 
         field.assertIsNotFocused()
         composeRule.runOnIdle { assertTrue(controller.hardwareShortcutsEnabled) }
+    }
+
+    /**
+     * A T9 IME remaps the keypad to letters, so a search for "2026" would
+     * query words instead of digits. The field consumes each number key and
+     * types the literal digit itself; a held digit appends once, not once per
+     * repeat.
+     *
+     * The mapping is pinned through the real field rather than a direct call
+     * to `literalDigit`: the proof runner reverts the production change and
+     * recompiles these tests, so a test naming the new function would fail to
+     * build before it could fail as a test.
+     */
+    @Test
+    fun digitKeysTypeTheirLiteralCharactersIntoTheQueryField() {
+        runBlocking { repository.createTextNote("Wifi password is hunter2") }
+        val viewModel = FindViewModel(repository).also { viewModels += it }
+        composeRule.setContent {
+            FindScreen(
+                controller = controller,
+                onOpenNote = {},
+                onClose = {},
+                viewModel = viewModel,
+            )
+        }
+
+        val field = composeRule.onNode(hasSetTextAction())
+        field.assertIsFocused()
+
+        composeRule.pressDigitsInOrder()
+        field.assertTextEquals("0123456789")
+
+        // The platform's own typed-key handling repeats for a held key, so
+        // without consuming the repeats the field would hold one digit per
+        // repeat instead of one per key.
+        field.performTextClearance()
+        composeRule.holdDigitsInOrder()
+        field.assertTextEquals("0123456789")
     }
 
     @Test

@@ -37,6 +37,8 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
+import com.crowleysimon.notes.testing.holdDigitsInOrder
+import com.crowleysimon.notes.testing.pressDigitsInOrder
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.Navigator
 import java.time.Clock
@@ -192,6 +194,36 @@ class EditScreenTest {
         field.performTextInput("Milk")
         composeRule.onNodeWithText("Note").assertDoesNotExist()
         field.assertTextEquals("Milk")
+    }
+
+    /**
+     * A T9 IME remaps the keypad to letters, so "2026" becomes words before
+     * the field sees it. The editor consumes each number key and types the
+     * literal digit itself; a held digit sends repeats that must append once.
+     *
+     * The mapping is pinned through the real field rather than a direct call
+     * to `literalDigit`: the proof runner reverts the production change and
+     * recompiles these tests, so a test naming the new function would fail to
+     * build before it could fail as a test.
+     */
+    @Test
+    fun keypadDigitsTypeLiterallyInTheEditorAndAHeldDigitAppendsOnce() {
+        val noteId = runBlocking { repository.createTextNote("") }
+        setScreen(noteId)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Note").fetchSemanticsNodes().isNotEmpty()
+        }
+        val field = composeRule.onNode(hasSetTextAction())
+
+        composeRule.pressDigitsInOrder()
+        field.assertTextEquals("0123456789")
+
+        // The platform's own typed-key handling repeats for a held key, so
+        // without consuming the repeats the field would hold one digit per
+        // repeat instead of one per key.
+        field.performTextClearance()
+        composeRule.holdDigitsInOrder()
+        field.assertTextEquals("0123456789")
     }
 
     @Test

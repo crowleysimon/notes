@@ -43,6 +43,7 @@ import com.crowleysimon.family.ui.components.Hint
 import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
 import com.crowleysimon.family.ui.input.isInitialPress
+import com.crowleysimon.family.ui.input.literalDigit
 import com.crowleysimon.notes.data.NoteWithItems
 import com.crowleysimon.notes.ui.nav.AppController
 import kotlinx.coroutines.flow.map
@@ -240,8 +241,27 @@ fun EditScreen(
                     .focusRequester(focusRequester)
                     .onFocusChanged { fieldFocused = it.isFocused }
                     .onPreviewKeyEvent { event ->
+                        val digit = event.key.literalDigit()
                         if (event.type != KeyEventType.KeyDown) {
                             false
+                        } else if (digit != null) {
+                            // The T9 IME remaps keypad digits to letters before
+                            // the field sees them, so a note like "2026" would
+                            // arrive as words. Type the literal digit at the
+                            // caret and consume the key; a held digit consumes
+                            // without appending.
+                            if (isInitialPress(event.nativeKeyEvent.repeatCount)) {
+                                val selection = value.selection
+                                val text = value.text
+                                val insertion = selection.min
+                                draft = TextFieldValue(
+                                    text = text.substring(0, insertion) + digit +
+                                        text.substring(selection.max),
+                                    selection = TextRange(insertion + 1),
+                                )
+                                edited = true
+                            }
+                            true
                         } else if (event.key == Key.DirectionDown) {
                             // Down is the direction that reaches the app while the
                             // caret is in the field: the TT9 IME swallows Up, and

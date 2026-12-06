@@ -46,6 +46,8 @@ import com.crowleysimon.family.ui.components.FocusableRow
 import com.crowleysimon.family.ui.components.Hint
 import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.input.isInitialPress
+import com.crowleysimon.family.ui.input.literalDigit
 import com.crowleysimon.notes.ui.nav.AppController
 
 @Composable
@@ -108,8 +110,18 @@ fun FindScreen(
                         controller.hardwareShortcutsEnabled = !focusState.isFocused
                     }
                     .onPreviewKeyEvent { event ->
+                        val digit = event.key.literalDigit()
                         if (event.type != KeyEventType.KeyDown) {
                             false
+                        } else if (digit != null) {
+                            // The T9 IME remaps keypad digits to letters before
+                            // the field sees them, so a search for "2026" would
+                            // query words. Type the literal digit and consume
+                            // the key; a held digit consumes without appending.
+                            if (isInitialPress(event.nativeKeyEvent.repeatCount)) {
+                                viewModel.setQuery(viewModel.query.value + digit)
+                            }
+                            true
                         } else if (event.key == Key.DirectionDown) {
                             resultsFocus.requestFocus()
                             true
