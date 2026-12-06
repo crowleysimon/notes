@@ -305,32 +305,31 @@ class ListScreenTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun longTitleAndSnippetAreEllipsizedWhenTheyDoNotFit() {
-        runBlocking {
-            repository.createTextNote(
-                "This is a very long note title that will definitely not fit on one line",
-                "and this snippet is also much too long to show fully on screen",
-            )
-        }
-        setScreen(width = 200.dp)
-
         val title = "This is a very long note title that will definitely not fit on one line"
         val snippet = "and this snippet is also much too long to show fully on screen"
+        runBlocking { repository.createTextNote("$title\n$snippet") }
+        setScreen(width = 200.dp)
+
         awaitRow(title, snippet)
 
         val titleLayouts = mutableListOf<TextLayoutResult>()
         composeRule.onNode(hasText(title, substring = true), useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
+        val titleLayout = titleLayouts.single()
+        assertTrue("title should overflow at 200dp", titleLayout.hasVisualOverflow)
         assertTrue(
             "an overlong title must be ellipsized, not hard-clipped",
-            titleLayouts.single().isLineEllipsized(0),
+            titleLayout.getLineEllipsisCount(0) > 0,
         )
 
         val snippetLayouts = mutableListOf<TextLayoutResult>()
         composeRule.onNode(hasText(snippet, substring = true), useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(snippetLayouts) }
+        val snippetLayout = snippetLayouts.single()
+        assertTrue("snippet should overflow at 200dp", snippetLayout.hasVisualOverflow)
         assertTrue(
             "an overlong snippet must be ellipsized, not hard-clipped",
-            snippetLayouts.single().isLineEllipsized(0),
+            snippetLayout.getLineEllipsisCount(0) > 0,
         )
     }
 
