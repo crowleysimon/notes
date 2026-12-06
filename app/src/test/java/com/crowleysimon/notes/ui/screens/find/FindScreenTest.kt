@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextClearance
@@ -130,6 +131,34 @@ class FindScreenTest {
         }
 
         field.performImeAction()
+
+        field.assertIsNotFocused()
+        composeRule.runOnIdle { assertTrue(controller.hardwareShortcutsEnabled) }
+    }
+
+    @Test
+    fun resultsHintMovesFocusFromTheQueryToTheResults() {
+        runBlocking { repository.createTextNote("Wifi password is hunter2") }
+        val viewModel = FindViewModel(repository).also { viewModels += it }
+        composeRule.setContent {
+            FindScreen(
+                controller = controller,
+                onOpenNote = {},
+                onClose = {},
+                viewModel = viewModel,
+            )
+        }
+
+        val field = composeRule.onNode(hasSetTextAction())
+        field.assertIsFocused()
+        field.performTextReplacement("hunter")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("Wifi password is hunter2")).fetchSemanticsNodes().size == 1
+        }
+
+        // The Results hint is displayed while the query field has focus and must
+        // be tappable, moving focus to the results the same way the Down key does.
+        composeRule.onNodeWithText("Results").assertIsDisplayed().performClick()
 
         field.assertIsNotFocused()
         composeRule.runOnIdle { assertTrue(controller.hardwareShortcutsEnabled) }

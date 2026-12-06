@@ -208,7 +208,7 @@ fun FindScreen(
             hints = if (fieldFocused) {
                 // Back belongs to the IME here (it erases), so promise only
                 // the way out of the field.
-                listOf(Hint("▼", stringResource(R.string.find_results)))
+                listOf(Hint("▼", stringResource(R.string.find_results), onClick = { resultsFocus.requestFocus() }))
             } else {
                 emptyList()
             },
