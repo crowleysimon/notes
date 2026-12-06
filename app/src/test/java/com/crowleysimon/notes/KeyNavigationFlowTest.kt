@@ -2,6 +2,7 @@ package com.crowleysimon.notes
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
 import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.crowleysimon.notes.R
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.assertConsumed
@@ -637,6 +639,36 @@ class KeyNavigationFlowTest {
             "the hint bar must sit just above the safe-area inset: gap ${gap}dp, inset ${insetDp}dp",
             gap <= insetDp + 24f,
         )
+    }
+
+    @Test
+    fun `hardware keys do nothing on a missing note screen`() {
+        val missingId = "missing-note-id"
+        composeRule.runOnUiThread {
+            composeRule.activity.handleNoteIntent(
+                Intent().putExtra(MainActivity.EXTRA_NOTE_ID, missingId),
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.note_not_found))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Call would open an empty editor for the missing note.
+        press(KeyEvent.KEYCODE_CALL)
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.note_not_found)).assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.title_edit)).assertDoesNotExist()
+
+        // Star would open More for the missing note.
+        press(KeyEvent.KEYCODE_STAR)
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.note_not_found)).assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.title_more)).assertDoesNotExist()
+
+        // Pound would open Find from a dead-end screen.
+        press(KeyEvent.KEYCODE_POUND)
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.note_not_found)).assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.title_find)).assertDoesNotExist()
     }
 
     // -------------------------------------------------------------------- helpers

@@ -82,6 +82,35 @@ fun NoteScreen(
     }
     BackHandler { close() }
 
+    val overrideOwner = remember(noteId) { Any() }
+    SideEffect {
+        if (current == null) {
+            controller.setKeyOverride(overrideOwner) { true }
+        } else {
+            val currentKind = current.note.kind
+            val currentItems = current.activeItems
+            controller.setKeyOverride(overrideOwner) { key ->
+                when (key) {
+                    HardwareKey.Call -> {
+                        if (currentKind == NoteKind.CHECKLIST) onDictateItem() else onOpenEdit()
+                        true
+                    }
+                    HardwareKey.Star -> {
+                        onMore(currentItems.getOrNull(selectedIndex)?.id)
+                        true
+                    }
+                    HardwareKey.Pound -> {
+                        onFind()
+                        true
+                    }
+                }
+            }
+        }
+    }
+    DisposableEffect(overrideOwner) {
+        onDispose { controller.clearKeyOverride(overrideOwner) }
+    }
+
     if (current == null) {
         Column(modifier = Modifier.fillMaxSize()) {
             ScreenHeader(title = stringResource(R.string.title_note))
@@ -102,29 +131,6 @@ fun NoteScreen(
         } else {
             stringResource(R.string.note_empty_title)
         }
-    }
-
-    val overrideOwner = remember(noteId) { Any() }
-    SideEffect {
-        controller.setKeyOverride(overrideOwner) { key ->
-            when (key) {
-                HardwareKey.Call -> {
-                    if (kind == NoteKind.CHECKLIST) onDictateItem() else onOpenEdit()
-                    true
-                }
-                HardwareKey.Star -> {
-                    onMore(items.getOrNull(selectedIndex)?.id)
-                    true
-                }
-                HardwareKey.Pound -> {
-                    onFind()
-                    true
-                }
-            }
-        }
-    }
-    DisposableEffect(overrideOwner) {
-        onDispose { controller.clearKeyOverride(overrideOwner) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
