@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -84,6 +87,15 @@ fun FindScreen(
                 value = query,
                 onValueChange = viewModel::setQuery,
                 singleLine = true,
+                // While the IME owns OK it dispatches an editor action rather
+                // than a raw KeyEvent. Search is live, so confirming the query
+                // means the same hand-off to the results that Down makes.
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { resultsFocus.requestFocus() },
+                    onDone = { resultsFocus.requestFocus() },
+                    onGo = { resultsFocus.requestFocus() },
+                ),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
@@ -96,9 +108,16 @@ fun FindScreen(
                         controller.hardwareShortcutsEnabled = !focusState.isFocused
                     }
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown &&
-                            event.key == Key.DirectionDown
-                        ) {
+                        if (event.type != KeyEventType.KeyDown) {
+                            false
+                        } else if (event.key == Key.DirectionDown) {
+                            resultsFocus.requestFocus()
+                            true
+                        } else if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
+                            // The IME's Search action is the primary OK path;
+                            // this catches an OK the IME lets through as a raw
+                            // key. Moving focus is not an action, so repeats are
+                            // harmless.
                             resultsFocus.requestFocus()
                             true
                         } else {

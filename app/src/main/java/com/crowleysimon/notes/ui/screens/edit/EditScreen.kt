@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +31,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -39,6 +42,7 @@ import com.crowleysimon.family.ui.components.FocusableRow
 import com.crowleysimon.family.ui.components.Hint
 import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.input.isInitialPress
 import com.crowleysimon.notes.data.NoteWithItems
 import com.crowleysimon.notes.ui.nav.AppController
 import kotlinx.coroutines.flow.map
@@ -206,6 +210,15 @@ fun EditScreen(
                     draft = it
                     edited = true
                 },
+                // While the IME owns OK it dispatches an editor action rather
+                // than a raw KeyEvent, so the same save must hang off Done/Go/
+                // Search as off the raw OK below (guidelines §1, Text entry).
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = { save() },
+                    onGo = { save() },
+                    onSearch = { save() },
+                ),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
@@ -227,15 +240,23 @@ fun EditScreen(
                     .focusRequester(focusRequester)
                     .onFocusChanged { fieldFocused = it.isFocused }
                     .onPreviewKeyEvent { event ->
-                        // Down is the direction that reaches the app while the
-                        // caret is in the field: the TT9 IME swallows Up, and
-                        // Back arrives as backspace before BackHandler could see
-                        // it. So Down hands focus to Save — the keypad path out of
-                        // here, and the same hop Podcasts' AddUrl screen makes.
-                        if (event.type == KeyEventType.KeyDown &&
-                            event.key == Key.DirectionDown
-                        ) {
+                        if (event.type != KeyEventType.KeyDown) {
+                            false
+                        } else if (event.key == Key.DirectionDown) {
+                            // Down is the direction that reaches the app while the
+                            // caret is in the field: the TT9 IME swallows Up, and
+                            // Back arrives as backspace before BackHandler could see
+                            // it. So Down hands focus to Save — the keypad path out
+                            // of here, and the same hop Podcasts' AddUrl screen makes.
                             saveFocusRequester.requestFocus()
+                            true
+                        } else if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
+                            // The IME's Done action is the primary OK path; this
+                            // catches an OK the IME lets through as a raw key. A
+                            // held OK must not save repeatedly.
+                            if (isInitialPress(event.nativeKeyEvent.repeatCount)) {
+                                save()
+                            }
                             true
                         } else {
                             false

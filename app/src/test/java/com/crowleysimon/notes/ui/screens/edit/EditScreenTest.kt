@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -246,6 +247,25 @@ class EditScreenTest {
 
         composeRule.onNodeWithTag("edit-save").assertIsFocused()
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        assertEquals("alpha", runBlocking { repository.observeNote(noteId).first() }!!.note.body)
+    }
+
+    /**
+     * A physical T9 handset turns OK into an IME editor action while the field
+     * owns focus, so the field never sees a raw KeyEvent. The Done action must
+     * run the same save the Save row does instead of being dropped on device.
+     */
+    @Test
+    fun imeDoneSavesTheTypedBodyAndCloses() {
+        val noteId = runBlocking { repository.createTextNote("Old body") }
+        setScreen(noteId)
+        awaitText("Old body")
+
+        val field = composeRule.onNode(hasSetTextAction())
+        field.performTextReplacement("alpha")
+        field.performImeAction()
 
         composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
         assertEquals("alpha", runBlocking { repository.observeNote(noteId).first() }!!.note.body)

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -97,6 +98,37 @@ class FindScreenTest {
 
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.runOnIdle { assertFalse(controller.hardwareShortcutsEnabled) }
+    }
+
+    /**
+     * A physical T9 handset turns OK into an IME editor action while the query
+     * field owns focus, so the field never sees a raw KeyEvent. The Search
+     * action must hand focus to the results rather than be dropped on device.
+     */
+    @Test
+    fun imeSearchMovesFocusFromTheQueryToTheResults() {
+        runBlocking { repository.createTextNote("Wifi password is hunter2") }
+        val viewModel = FindViewModel(repository).also { viewModels += it }
+        composeRule.setContent {
+            FindScreen(
+                controller = controller,
+                onOpenNote = {},
+                onClose = {},
+                viewModel = viewModel,
+            )
+        }
+
+        val field = composeRule.onNode(hasSetTextAction())
+        field.assertIsFocused()
+        field.performTextReplacement("hunter")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("Wifi password is hunter2")).fetchSemanticsNodes().size == 1
+        }
+
+        field.performImeAction()
+
+        field.assertIsNotFocused()
+        composeRule.runOnIdle { assertTrue(controller.hardwareShortcutsEnabled) }
     }
 
     @Test
