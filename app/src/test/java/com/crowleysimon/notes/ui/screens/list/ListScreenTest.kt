@@ -307,7 +307,7 @@ class ListScreenTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun longTitleAndSnippetAreEllipsizedWhenTheyDoNotFit() {
         val title = "This is a very long note title that will definitely not fit on one line"
-        val snippet = "and this snippet is also much too long to show fully on screen"
+        val snippet = "and this snippet is also much too long to fit on one line"
         runBlocking { repository.createTextNote("$title\n$snippet") }
         setScreen(width = 200.dp)
 
