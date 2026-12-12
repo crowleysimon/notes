@@ -197,7 +197,11 @@ class NoteEditingFlowTest {
 
         composeRule.onNode(hasSetTextAction()).assertIsFocused()
         assertFalse(
-            "the editor's gate must leave Call unconsumed",
+            "the editor's gate must disable hardware shortcuts while editing",
+            composeRule.activity.controller!!.hardwareShortcutsEnabled,
+        )
+        assertTrue(
+            "Call is consumed even while editing so the system dialer never launches",
             keyConsumed(KeyEvent.KEYCODE_CALL),
         )
         assertTrue("and stay in the editor", onScreen("Save · changes are kept"))

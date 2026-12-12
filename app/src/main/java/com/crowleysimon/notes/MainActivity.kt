@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
     // share/view intent), so a destination that arrives then waits in
     // [pendingScreen].
     private var navigator: Navigator? = null
-    private var controller: AppController? = null
+    internal var controller: AppController? = null
     private var pendingScreen: Screen? = null
 
     @Inject
@@ -161,12 +161,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val ctl = controller
+        if (keyCode == KeyEvent.KEYCODE_CALL) {
+            if (ctl != null && event.repeatCount == 0 && ctl.hardwareShortcutsEnabled) {
+                ctl.handleKey(HardwareKey.Call)
+            }
+            return true
+        }
         if (ctl != null && event.repeatCount == 0 && ctl.hardwareShortcutsEnabled) {
             when (keyCode) {
-                KeyEvent.KEYCODE_CALL -> {
-                    ctl.handleKey(HardwareKey.Call)
-                    return true
-                }
                 KeyEvent.KEYCODE_STAR -> {
                     ctl.handleKey(HardwareKey.Star)
                     return true
