@@ -215,6 +215,30 @@ class NoteEditingFlowTest {
         assertTrue("and Call opens the editor", onScreen("Save · changes are kept"))
     }
 
+    @Test
+    fun `held Call in Find is consumed unconditionally without launching dialer`() {
+        seedTextNote("Shopping list")
+        press(KeyEvent.KEYCODE_POUND)
+        assertTrue("Find screen opened", onScreen("Find:"))
+
+        var downConsumed = false
+        var heldConsumed = false
+        composeRule.runOnUiThread {
+            downConsumed = composeRule.activity.onKeyDown(
+                KeyEvent.KEYCODE_CALL,
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CALL, 0),
+            )
+            heldConsumed = composeRule.activity.onKeyDown(
+                KeyEvent.KEYCODE_CALL,
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CALL, 2),
+            )
+        }
+        composeRule.waitForIdle()
+        assertTrue("initial Call in Find must be consumed", downConsumed)
+        assertTrue("held Call in Find must be consumed", heldConsumed)
+        assertTrue("still on Find screen", onScreen("Find:"))
+    }
+
     /** Dispatches a press and reports whether the app consumed the ACTION_DOWN. */
     private fun keyConsumed(keyCode: Int): Boolean {
         var consumed = false
