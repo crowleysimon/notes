@@ -125,7 +125,12 @@ fun NoteScreen(
 
     val kind = current.note.kind
     val items = current.activeItems
-    val title = current.note.body.ifBlank {
+    val firstLine = current.note.body
+        .lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.isNotEmpty() }
+        .orEmpty()
+    val title = firstLine.ifBlank {
         if (kind == NoteKind.CHECKLIST) {
             stringResource(R.string.note_checklist_title)
         } else {
