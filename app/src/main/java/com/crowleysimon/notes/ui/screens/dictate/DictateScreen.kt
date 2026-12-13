@@ -19,6 +19,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,6 +63,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -677,13 +679,19 @@ private fun DictateActionButton(
     Button(
         onClick = onClick,
         modifier = modifier.semantics { this.selected = isSelected },
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.container,
             contentColor = colors.content,
         ),
         border = BorderStroke(2.dp, colors.border),
     ) {
-        Text(text = label)
+        Text(
+            text = label,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -744,8 +752,8 @@ private fun SaveFailedContent(
                         else -> false
                     }
                 }
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             actions.forEachIndexed { index, (label, action) ->
                 DictateActionButton(
@@ -835,8 +843,8 @@ private fun SavedContent(
                         else -> false
                     }
                 }
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             actions.forEachIndexed { index, (label, action) ->
                 DictateActionButton(
