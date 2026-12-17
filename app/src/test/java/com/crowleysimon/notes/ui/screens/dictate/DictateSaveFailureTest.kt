@@ -122,6 +122,15 @@ class DictateSaveFailureTest {
         composeRule.waitForIdle()
     }
 
+    private fun awaitSaveFailed(timeoutMillis: Long = 10_000) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            viewModel.mode.value is CaptureMode.SaveFailed &&
+                composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
     @Test
     fun `a hung save leaves Saving after the watchdog and Back closes`() {
         dao.writes = WriteBehaviour.Hang
@@ -157,6 +166,7 @@ class DictateSaveFailureTest {
         setScreen()
         speak("Throwing note")
         stopAndSave()
+        awaitSaveFailed()
 
         assertFalse(viewModel.mode.value is CaptureMode.Saving)
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
@@ -169,6 +179,7 @@ class DictateSaveFailureTest {
         setScreen()
         speak("Choose carefully")
         stopAndSave()
+        awaitSaveFailed()
 
         // Retry is the default, but Discard must be visibly its own action and
         // not a label lost on the primary container (1.24:1 in the dark scheme).
@@ -187,6 +198,7 @@ class DictateSaveFailureTest {
         setScreen()
         speak("Try again")
         stopAndSave()
+        awaitSaveFailed()
 
         composeRule.onNodeWithText("Retry").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
@@ -205,6 +217,7 @@ class DictateSaveFailureTest {
         setScreen()
         speak("Back me out")
         stopAndSave()
+        awaitSaveFailed()
 
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
 
@@ -241,7 +254,7 @@ class DictateSaveFailureTest {
         setScreen()
         speak("Typed fallback")
         composeRule.runOnIdle { viewModel.createTypedNote { openedId.set(it) } }
-        composeRule.waitForIdle()
+        awaitSaveFailed()
 
         assertTrue("throwing createTypedNote must land on SaveFailed", viewModel.mode.value is CaptureMode.SaveFailed)
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
