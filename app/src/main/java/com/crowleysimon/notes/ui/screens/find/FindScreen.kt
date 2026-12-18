@@ -129,12 +129,20 @@ fun FindScreen(
                         } else if (digit != null) {
                             // The T9 IME remaps keypad digits to letters before
                             // the field sees them, so a search for "2026" would
-                            // query words. Type the literal digit and consume
-                            // the key; a held digit consumes without appending.
+                            // query words. Type the literal digit at the caret
+                            // and consume the key; a held digit consumes
+                            // without appending.
                             if (isInitialPress(event.nativeKeyEvent.repeatCount)) {
-                                val text = fieldValue.text + digit
-                                fieldDraft = TextFieldValue(text, selection = TextRange(text.length))
-                                viewModel.setQuery(text)
+                                val selection = fieldValue.selection
+                                val text = fieldValue.text
+                                val start = selection.min
+                                val newText = text.substring(0, start) + digit +
+                                    text.substring(selection.max)
+                                fieldDraft = TextFieldValue(
+                                    text = newText,
+                                    selection = TextRange(start + 1),
+                                )
+                                viewModel.setQuery(newText)
                             }
                             true
                         } else if (event.key == Key.DirectionDown) {

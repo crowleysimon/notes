@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.viewModelScope
@@ -35,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -200,6 +202,45 @@ class FindScreenTest {
         field.performTextClearance()
         composeRule.holdDigitsInOrder()
         field.assertTextEquals("0123456789")
+    }
+
+    @Test
+    fun digitKeyInsertsAtCaretAndReplacesSelection() {
+        val viewModel = FindViewModel(repository).also { viewModels += it }
+        composeRule.setContent {
+            FindScreen(
+                controller = controller,
+                onOpenNote = {},
+                onClose = {},
+                viewModel = viewModel,
+            )
+        }
+
+        val field = composeRule.onNode(hasSetTextAction())
+        field.assertIsFocused()
+
+        field.performTextInput("ab")
+        field.assertTextEquals("ab")
+
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.waitForIdle()
+        composeRule.onRoot().performKeyInput { pressKey(Key.One) }
+        composeRule.waitForIdle()
+
+        field.assertTextEquals("a1b")
+        composeRule.runOnIdle { assertEquals("a1b", viewModel.query.value) }
+
+        composeRule.onRoot().performKeyInput {
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.DirectionLeft)
+            keyUp(Key.ShiftLeft)
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().performKeyInput { pressKey(Key.Two) }
+        composeRule.waitForIdle()
+
+        field.assertTextEquals("a2b")
+        composeRule.runOnIdle { assertEquals("a2b", viewModel.query.value) }
     }
 
     @Test
