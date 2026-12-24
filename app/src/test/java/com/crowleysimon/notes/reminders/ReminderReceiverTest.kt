@@ -6,17 +6,27 @@ import android.content.Context
 import androidx.core.app.NotificationManagerCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.crowleysimon.notes.data.NotesDao
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.data.ReminderTarget
 import com.crowleysimon.notes.testing.FakeReminderScheduler
 import com.crowleysimon.notes.testing.grantPostNotifications
 import java.time.Clock
 import java.time.Instant
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.time.ZoneId
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -43,6 +53,7 @@ class ReminderReceiverTest {
         database = Room.inMemoryDatabaseBuilder(context, NotesDatabase::class.java)
             .allowMainThreadQueries()
             .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
             .build()
         repository = NotesRepository(database.notesDao(), clock)
         notifications = ReminderNotifications(context, repository)
@@ -148,6 +159,159 @@ class ReminderReceiverTest {
 
         assertNull(repository.observeNote(noteId).first()!!.note.reminderAt)
         assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun `denied delivery consumes a note exactly once`() = runTest {
+        val noteId = repository.createTextNote("Call Mum")
+        repository.setNoteReminder(noteId, clock.millis() + 60_000)
+        val before = requireNotNull(repository.reminderOperation(ReminderTarget(noteId, null, "", "")))
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+
+        receiver.handle(null, noteId, null, requireNotNull(before.reminderAt))
+
+        val after = requireNotNull(repository.reminderOperation(ReminderTarget(noteId, null, "", "")))
+        assertNull(repository.observeNote(noteId).first()!!.note.reminderAt)
+        assertNull(after.reminderAt)
+        assertEquals(before.revision + 1, after.revision)
+        assertEquals(0, repository.markReminderApplied(before))
+        assertEquals(0, repository.reminderOperation(ReminderTarget(noteId, null, "", ""))!!.appliedRevision)
+        assertTrue(scheduler.cancelled.isEmpty())
+    }
+
+    @Test
+    fun `denied delivery checks an item and clears it in one outbox revision`() = runTest {
+        val listId = repository.createChecklist("Chores", listOf("Take bins out"))
+        val itemId = repository.observeNote(listId).first()!!.activeItems.single().id
+        val dueAt = clock.millis() + 60_000
+        repository.setItemReminder(itemId, dueAt)
+        val before = requireNotNull(repository.reminderOperation(ReminderTarget(listId, itemId, "", "")))
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+
+        receiver.handle(null, listId, itemId, dueAt)
+
+        val item = repository.observeNote(listId).first()!!.activeItems.single()
+        val after = requireNotNull(repository.reminderOperation(ReminderTarget(listId, itemId, "", "")))
+        assertTrue(item.checked)
+        assertNull(item.reminderAt)
+        assertNull(after.reminderAt)
+        assertEquals(before.revision + 1, after.revision)
+        assertEquals(0, repository.markReminderApplied(before))
+        assertEquals(0, repository.reminderOperation(ReminderTarget(listId, itemId, "", ""))!!.appliedRevision)
+    }
+
+    @Test
+    fun `denied delivery preserves a note rescheduled at the consume boundary`() = runBlocking {
+        val noteId = repository.createTextNote("Call Mum")
+        val dueAt = clock.millis() + 60_000
+        repository.setNoteReminder(noteId, dueAt)
+        val target = ReminderTarget(noteId, null, "", "")
+        val before = requireNotNull(repository.reminderOperation(target))
+        val gate = PostConsumeGate(database.notesDao(), itemDelivery = false)
+        useGatedRepository(gate.dao)
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+
+        val delivery = async(Dispatchers.IO) { receiver.handle(null, noteId, null, dueAt) }
+        assertTrue("delivery did not reach the real DAO consume boundary", gate.awaitConsume())
+        val newDueAt = dueAt + 120_000
+        repository.setNoteReminder(noteId, newDueAt)
+        gate.resume.complete(Unit)
+        delivery.await()
+
+        val after = requireNotNull(repository.reminderOperation(target))
+        assertEquals(newDueAt, repository.observeNote(noteId).first()!!.note.reminderAt)
+        assertEquals(newDueAt, after.reminderAt)
+        assertEquals("terminal delivery plus the editor's reschedule", before.revision + 2, after.revision)
+        assertEquals(0, repository.markReminderApplied(before))
+        assertEquals(0, requireNotNull(repository.reminderOperation(target)).appliedRevision)
+        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun `denied delivery preserves an item rescheduled at the consume boundary`() = runBlocking {
+        val listId = repository.createChecklist("Chores", listOf("Take bins out"))
+        val itemId = repository.observeNote(listId).first()!!.activeItems.single().id
+        val dueAt = clock.millis() + 60_000
+        repository.setItemReminder(itemId, dueAt)
+        val target = ReminderTarget(listId, itemId, "", "")
+        val before = requireNotNull(repository.reminderOperation(target))
+        val gate = PostConsumeGate(database.notesDao(), itemDelivery = true)
+        useGatedRepository(gate.dao)
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+
+        val delivery = async(Dispatchers.IO) { receiver.handle(null, listId, itemId, dueAt) }
+        assertTrue("delivery did not reach the real DAO consume boundary", gate.awaitConsume())
+        val newDueAt = dueAt + 120_000
+        repository.setItemChecked(itemId, false)
+        repository.setItemReminder(itemId, newDueAt)
+        gate.resume.complete(Unit)
+        delivery.await()
+
+        val item = repository.observeNote(listId).first()!!.activeItems.single()
+        val after = requireNotNull(repository.reminderOperation(target))
+        assertEquals(newDueAt, item.reminderAt)
+        assertFalse(item.checked)
+        assertEquals(newDueAt, after.reminderAt)
+        assertEquals(before.revision + 2, after.revision)
+        assertEquals(0, repository.markReminderApplied(before))
+        assertEquals(0, requireNotNull(repository.reminderOperation(target)).appliedRevision)
+        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+    }
+
+    private fun useGatedRepository(dao: NotesDao) {
+        repository = NotesRepository(dao, clock)
+        notifications = ReminderNotifications(context, repository)
+        receiver.apply {
+            repository = this@ReminderReceiverTest.repository
+            notifications = this@ReminderReceiverTest.notifications
+            actionHandler = ReminderActionHandler(repository, scheduler, notifications, clock)
+        }
+    }
+
+    /**
+     * Pauses only after the real Room consume returns, before the receiver's next write.
+     * The legacy note branch's second markDone=false read is that boundary; an item's
+     * markDone=true read is. The fixed single markDone=true transaction reaches the same
+     * boundary with its terminal state already committed, so the editor can safely follow.
+     */
+    private class PostConsumeGate(private val delegate: NotesDao, private val itemDelivery: Boolean) {
+        val resume = CompletableFuture<Unit>()
+        private val reached = CompletableFuture<Unit>()
+        private var unmarkedNoteConsumes = 0
+
+        val dao: NotesDao = Proxy.newProxyInstance(
+            NotesDao::class.java.classLoader,
+            arrayOf(NotesDao::class.java),
+        ) { _, method, arguments ->
+            try {
+                if (method.name != "consumeReminder") {
+                    return@newProxyInstance method.invoke(delegate, *(arguments ?: emptyArray()))
+                }
+                val args = requireNotNull(arguments)
+                // Keep the real transaction and its continuation out of the test gate. The
+                // surrounding runBlocking supplies the receiver's coroutine after this returns.
+                val result = runBlocking {
+                    delegate.consumeReminder(
+                        args[0] as String,
+                        args[1] as String?,
+                        args[2] as Long,
+                        args[3] as Boolean,
+                        args[4] as Long,
+                    )
+                }
+                val markDone = args[3] as Boolean
+                if (!itemDelivery && !markDone) unmarkedNoteConsumes++
+                if (markDone || unmarkedNoteConsumes == 2) {
+                    reached.complete(Unit)
+                    check(resume.get(5, TimeUnit.SECONDS) == Unit) { "test did not release the consume gate" }
+                }
+                result
+            } catch (error: InvocationTargetException) {
+                throw error.cause ?: error
+            }
+        } as NotesDao
+
+        fun awaitConsume(): Boolean = reached.get(5, TimeUnit.SECONDS) == Unit
     }
 
     @Test

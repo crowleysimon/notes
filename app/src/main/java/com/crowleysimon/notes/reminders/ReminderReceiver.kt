@@ -51,22 +51,23 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 
     private suspend fun deliver(noteId: String, itemId: String?, dueAt: Long) {
+        if (!notifications.canPost()) {
+            // No actions are available without a visible notification. Atomically consume the
+            // exact delivered token and enqueue its desired null state; a later clear or cancel
+            // could overrun a newer reminder written after this transaction.
+            repository.consumeReminder(noteId, itemId, expectedAt = dueAt, markDone = true)
+            return
+        }
         val details = actionHandler.deliver(noteId, itemId, dueAt) ?: return
         // A visible notification keeps the exact due-time token valid for its Snooze/Mark-done
         // actions even when its platform callbacks are delayed (no permission callback/binder call).
-        if (notifications.canPost()) {
-            notifications.show(
-                noteId = noteId,
-                itemId = itemId,
-                dueAt = dueAt,
-                text = details.body.ifBlank { appContext.getString(R.string.notification_reminder) },
-                noteTitle = details.title,
-            )
-            return
-        }
-        // With no notification actions available, consume and resolve the terminal item now.
-        repository.consumeReminder(noteId, itemId, expectedAt = dueAt, markDone = itemId != null) ?: return
-        if (itemId == null) repository.setNoteReminder(noteId, null) else repository.setItemReminder(itemId, null)
+        notifications.show(
+            noteId = noteId,
+            itemId = itemId,
+            dueAt = dueAt,
+            text = details.body.ifBlank { appContext.getString(R.string.notification_reminder) },
+            noteTitle = details.title,
+        )
     }
 
     companion object {
