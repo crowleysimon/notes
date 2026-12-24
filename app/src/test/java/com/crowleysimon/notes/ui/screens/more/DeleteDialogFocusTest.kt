@@ -73,7 +73,7 @@ class DeleteDialogFocusTest {
         repository = NotesRepository(database.notesDao(), clock)
         viewModel = MoreViewModel(
             repository,
-            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context)),
+            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context, repository)),
         )
     }
 

@@ -19,6 +19,7 @@ import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.settings.ThemeMode
 import com.crowleysimon.notes.status.NotesStatusProvider
 import com.crowleysimon.notes.status.NotesStatusStore
+import com.crowleysimon.notes.status.notesStatusPermissionCheck
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
 import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.nextStartedIntent
@@ -61,6 +62,7 @@ import org.robolectric.shadows.ShadowAlarmManager
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w360dp-h800dp")
 class SettingsAndStatusFlowTest {
+    private lateinit var previousPermissionCheck: (android.content.Context) -> Int
     @get:Rule(order = -1)
     val notificationsRule = GrantPostNotificationsRule()
 
@@ -83,6 +85,8 @@ class SettingsAndStatusFlowTest {
 
     @Before
     fun setUp() {
+        previousPermissionCheck = notesStatusPermissionCheck
+        notesStatusPermissionCheck = { android.content.pm.PackageManager.PERMISSION_GRANTED }
         hiltRule.inject()
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(
@@ -99,6 +103,7 @@ class SettingsAndStatusFlowTest {
 
     @After
     fun tearDown() {
+        notesStatusPermissionCheck = previousPermissionCheck
         TestAppModule.clock.reset()
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
     }

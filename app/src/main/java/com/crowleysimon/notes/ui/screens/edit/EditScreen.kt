@@ -45,6 +45,7 @@ import com.crowleysimon.family.ui.components.ScreenHeader
 import com.crowleysimon.family.ui.input.isInitialPress
 import com.crowleysimon.family.ui.input.literalDigit
 import com.crowleysimon.notes.data.NoteWithItems
+import com.crowleysimon.notes.data.TextSaveResult
 import com.crowleysimon.notes.ui.nav.AppController
 import kotlinx.coroutines.flow.map
 
@@ -92,6 +93,9 @@ fun EditScreen(
         mutableStateOf(TextFieldValue())
     }
     var edited by rememberSaveable(noteId, itemId, newItem) { mutableStateOf(false) }
+    var saving by remember(noteId, itemId, newItem) { mutableStateOf(false) }
+    var saveConflict by rememberSaveable(noteId, itemId, newItem) { mutableStateOf(false) }
+    var baseRevision by rememberSaveable(noteId) { mutableStateOf(-1L) }
     // Set only when a save reports failure (its note/item no longer exists):
     // the editor then stays open with its draft intact and shows the error
     // row below, instead of popping as if the typed text had been saved.
@@ -129,32 +133,33 @@ fun EditScreen(
     }
 
     val save = {
-        if (newItem) {
-            // A typed checklist Add item appends to its checklist; it must
-            // never become a standalone text note.
-            viewModel.addItem(noteId, value.text) { saved ->
-                if (saved) {
-                    onClose()
-                } else {
-                    saveFailed = true
-                }
+        if (saving) {
+            Unit
+        } else if (newItem) {
+            saving = true
+            viewModel.addItem(noteId, value.text, viewModel.operationId(noteId, "item")) { result ->
+                saving = false
+                if (result == TextSaveResult.Saved) onClose() else saveFailed = true
             }
         } else if (!observed.loaded) {
-            // The note has not reached the screen yet, so the field is still
-            // empty. Saving now would rewrite (or delete) stored text the
-            // user never saw, so leave without writing: a null observation
-            // only means "deleted" once Room has emitted it.
             onClose()
         } else {
-            // Route through the view model even when the observed note is
-            // null (deleted under the editor): it checks the repository
-            // authoritatively and reports a missing target with typed text
-            // as a failure instead of a silent close.
-            viewModel.save(noteId, itemId, value.text) { saved ->
-                if (saved) {
+            saving = true
+            saveFailed = false
+            saveConflict = false
+            viewModel.save(
+                noteId = noteId,
+                itemId = itemId,
+                body = value.text,
+                expectedRevision = if (itemId == null) baseRevision.takeIf { it >= 0 } else null,
+                attemptId = viewModel.operationId(noteId, itemId ?: "note"),
+            ) { result ->
+                saving = false
+                if (result == TextSaveResult.Saved) {
                     onClose()
                 } else {
                     saveFailed = true
+                    saveConflict = result == TextSaveResult.Conflict
                 }
             }
         }
@@ -163,7 +168,9 @@ fun EditScreen(
     // Once a failure has been shown, Back is the explicit discard: the user
     // has seen why the text was not saved, so leaving then is not silent.
     BackHandler {
-        if (saveFailed) {
+        if (saving) {
+            Unit
+        } else if (saveFailed) {
             onClose()
         } else {
             save()
@@ -223,6 +230,7 @@ fun EditScreen(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
+                readOnly = saving,
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox = { innerTextField ->
                     Box {
@@ -306,7 +314,7 @@ fun EditScreen(
             },
         ) { _, focused ->
             FocusableRow(focused = focused, onClick = save) {
-                Text(stringResource(R.string.common_save))
+                Text(if (saving) "Saving…" else stringResource(R.string.common_save))
             }
         }
         Text(
@@ -317,7 +325,11 @@ fun EditScreen(
         )
         if (saveFailed) {
             Text(
-                text = stringResource(R.string.edit_save_failed),
+                text = if (saveConflict) {
+                    stringResource(R.string.edit_save_conflict)
+                } else {
+                    stringResource(R.string.edit_save_failed)
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier
@@ -345,6 +357,12 @@ fun EditScreen(
                 emptyList()
             },
         )
+    }
+
+    LaunchedEffect(noteId, note?.note?.revision) {
+        if (itemId == null && !newItem && baseRevision < 0 && note != null) {
+            baseRevision = note.note.revision
+        }
     }
 
     LaunchedEffect(noteId) {

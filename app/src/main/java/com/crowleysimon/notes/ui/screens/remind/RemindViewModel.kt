@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.crowleysimon.notes.ui.nowTicker
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.data.ReminderTarget
 import com.crowleysimon.notes.reminders.ReminderPreset
 import com.crowleysimon.notes.reminders.ReminderScheduler
 import com.crowleysimon.notes.settings.SettingsStore
@@ -35,6 +36,13 @@ class RemindViewModel @Inject constructor(
 
     fun markExactAlarmHintShown() {
         viewModelScope.launch { settings.setExactAlarmHintShown(true) }
+    }
+
+    val syncError = repository.observeReminderError()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun retrySync() {
+        viewModelScope.launch { scheduler.rescheduleAll() }
     }
 
     fun applyPreset(noteId: String, itemId: String?, preset: ReminderPreset) {
@@ -77,15 +85,13 @@ class RemindViewModel @Inject constructor(
 
     private fun apply(noteId: String, itemId: String?, atMillis: Long?) {
         viewModelScope.launch {
+            val target = ReminderTarget(noteId, itemId, "", "")
             if (itemId != null) {
                 repository.setItemReminder(itemId, atMillis)
             } else {
                 repository.setNoteReminder(noteId, atMillis)
             }
-            val target = repository.reminderTarget(noteId, itemId)
-            if (target != null) {
-                if (atMillis == null) scheduler.cancel(target) else scheduler.schedule(target, atMillis)
-            }
+            if (atMillis == null) scheduler.cancel(target) else scheduler.schedule(target, atMillis)
         }
     }
 }

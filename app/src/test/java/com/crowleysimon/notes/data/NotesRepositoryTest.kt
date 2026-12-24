@@ -269,7 +269,7 @@ class NotesRepositoryTest {
 
         repository.deleteItem(itemId)
 
-        assertNull(database.notesDao().getItem(itemId)!!.reminderAt)
+        assertNull(database.notesDao().getItemIncludingDeleted(itemId)!!.reminderAt)
         assertTrue(repository.futureReminders().isEmpty())
     }
 }

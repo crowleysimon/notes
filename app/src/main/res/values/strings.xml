@@ -1,4 +1,5 @@
 <resources>
+    <string name="edit_save_conflict">This note changed in another editor. Your draft was kept; close to discard it, or copy your text before reloading.</string>
     <string name="app_name">Notes</string>
 
     <!-- Shared words -->
@@ -118,7 +119,7 @@
     <string name="settings_export_markdown">Export Markdown</string>
     <string name="settings_exported_json">JSON exported</string>
     <string name="settings_exported_markdown">Markdown exported</string>
-    <string name="settings_export_failed">Export failed</string>
+    <string name="settings_export_failed">Export failed. Previous backups are unchanged. Retry or choose another folder; any incomplete new file can be removed.</string>
     <string name="settings_about">Notes v%1$s</string>
     <string name="settings_follow_family">Follow family</string>
     <string name="settings_hint_bar">Hint bar: %1$s</string>

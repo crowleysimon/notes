@@ -70,12 +70,17 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var repository: NotesRepository
 
+    private val oversizedImport = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Revoking the exact-alarm permission deletes the armed alarms without a broadcast,
         // so re-arm reminders whenever the app starts.
-        lifecycleScope.launch(Dispatchers.IO) { reminderScheduler.rescheduleAll() }
+        lifecycleScope.launch(Dispatchers.IO) {
+            repository.purgeExpired()
+            reminderScheduler.rescheduleAll()
+        }
         setContent {
             // The stack is saveable: a process kill (or any recreation) returns
             // the user to the screen they were on, and NotesRoot restores that
@@ -146,6 +151,23 @@ class MainActivity : ComponentActivity() {
                         NotesRoot(navigator = nav, controller = ctl)
                     }
                 }
+                var tooLarge by oversizedImport
+                if (tooLarge) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { tooLarge = false },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = { tooLarge = false }) {
+                                androidx.compose.material3.Text("Close")
+                            }
+                        },
+                        title = { androidx.compose.material3.Text("File too large") },
+                        text = {
+                            androidx.compose.material3.Text(
+                                "This file is larger than 128 KiB. Nothing was imported. Choose a smaller file; Notes will not save a partial document.",
+                            )
+                        },
+                    )
+                }
             }
         }
         if (savedInstanceState == null) {
@@ -204,14 +226,19 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             val draft = withContext(Dispatchers.IO) {
-                when (action) {
-                    Intent.ACTION_SEND -> IncomingNoteIntent.fromSend(mimeType, subject, text)
-                    Intent.ACTION_VIEW -> IncomingNoteIntent.fromView(
-                        contentResolver = contentResolver,
-                        uri = dataUri,
-                        mimeType = mimeType,
-                    )
-                    else -> null
+                try {
+                    when (action) {
+                        Intent.ACTION_SEND -> IncomingNoteIntent.fromSend(mimeType, subject, text)
+                        Intent.ACTION_VIEW -> IncomingNoteIntent.fromView(
+                            contentResolver = contentResolver,
+                            uri = dataUri,
+                            mimeType = mimeType,
+                        )
+                        else -> null
+                    }
+                } catch (_: ImportTooLargeException) {
+                    oversizedImport.value = true
+                    null
                 }
             } ?: return@launch
             val body = draft.toNoteBody()

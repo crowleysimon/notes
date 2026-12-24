@@ -21,7 +21,7 @@ class ReminderCleanup @Inject constructor(
         cancel(noteId, itemId)
     }
 
-    private fun cancel(noteId: String, itemId: String?) {
+    private suspend fun cancel(noteId: String, itemId: String?) {
         scheduler.cancel(ReminderTarget(noteId, itemId, "", ""))
         notifications.cancel(noteId, itemId)
     }

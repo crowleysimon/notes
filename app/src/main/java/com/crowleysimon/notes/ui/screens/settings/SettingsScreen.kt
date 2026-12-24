@@ -103,9 +103,7 @@ fun SettingsScreen(
     var status by remember { mutableStateOf<String?>(null) }
     var statusOk by remember { mutableStateOf(true) }
 
-    val jsonLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
+    val jsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) {
             status = null
         } else {
@@ -115,9 +113,7 @@ fun SettingsScreen(
             }
         }
     }
-    val markdownLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/markdown"),
-    ) { uri ->
+    val markdownLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) {
             status = null
         } else {
@@ -190,7 +186,7 @@ fun SettingsScreen(
                 key = "export_json",
                 label = stringResource(R.string.settings_export_json),
             ) {
-                jsonLauncher.launch(viewModel.suggestedFileName("json"))
+                jsonLauncher.launch(null)
             },
         )
         add(
@@ -198,7 +194,7 @@ fun SettingsScreen(
                 key = "export_markdown",
                 label = stringResource(R.string.settings_export_markdown),
             ) {
-                markdownLauncher.launch(viewModel.suggestedFileName("md"))
+                markdownLauncher.launch(null)
             },
         )
         add(

@@ -8,6 +8,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -153,7 +154,7 @@ class IncomingNoteIntentTest {
     }
 
     @Test
-    fun `ACTION_VIEW caps huge streams at maxBytes`() {
+    fun `ACTION_VIEW rejects stream on first byte beyond maxBytes`() {
         val uri = Uri.parse("content://com.crowleysimon.files.provider/docs/huge.txt")
         val huge = "A".repeat(2_000)
         shadowOf(contentResolver).registerInputStream(
@@ -161,15 +162,50 @@ class IncomingNoteIntentTest {
             ByteArrayInputStream(huge.toByteArray(Charsets.UTF_8)),
         )
 
+        val error = org.junit.Assert.assertThrows(ImportTooLargeException::class.java) {
+            IncomingNoteIntent.fromView(
+                contentResolver = contentResolver,
+                uri = uri,
+                mimeType = "text/plain",
+                maxBytes = 256,
+            )
+        }
+
+        assertEquals(256, error.maxBytes)
+    }
+
+    @Test
+    fun `ACTION_VIEW accepts exact byte limit including multibyte text`() {
+        val uri = Uri.parse("content://com.crowleysimon.files.provider/docs/exact.txt")
+        val content = "aé🙂"
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        shadowOf(contentResolver).registerInputStream(uri, ByteArrayInputStream(bytes))
+
         val draft = IncomingNoteIntent.fromView(
             contentResolver = contentResolver,
             uri = uri,
             mimeType = "text/plain",
-            maxBytes = 256,
+            maxBytes = bytes.size,
         )
 
-        assertEquals("huge", draft!!.title)
-        assertEquals(256, draft.body.length)
+        assertEquals(IncomingNoteDraft(title = "exact", body = content), draft)
+    }
+
+    @Test
+    fun `ACTION_VIEW rejects final multibyte character beyond byte limit`() {
+        val uri = Uri.parse("content://com.crowleysimon.files.provider/docs/multibyte.txt")
+        val content = "a🙂"
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        shadowOf(contentResolver).registerInputStream(uri, ByteArrayInputStream(bytes))
+
+        assertThrows(ImportTooLargeException::class.java) {
+            IncomingNoteIntent.fromView(
+                contentResolver = contentResolver,
+                uri = uri,
+                mimeType = "text/plain",
+                maxBytes = bytes.size - 1,
+            )
+        }
     }
 
     @Test
