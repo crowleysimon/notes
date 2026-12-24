@@ -46,6 +46,7 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
+import androidx.lifecycle.SavedStateHandle
 import com.crowleysimon.notes.testing.FakeVoiceCapture
 import com.crowleysimon.notes.voice.VoiceError
 import com.crowleysimon.notes.voice.VoiceState
@@ -110,7 +111,8 @@ class DictateScreenTest {
         viewModel = DictateViewModel(
             repository,
             voice,
-            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context)),
+            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context, repository)),
+            SavedStateHandle(),
         ).also { viewModels += it }
     }
 

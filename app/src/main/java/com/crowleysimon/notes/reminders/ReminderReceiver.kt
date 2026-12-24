@@ -22,52 +22,39 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val noteId = intent.getStringExtra(EXTRA_NOTE_ID) ?: return
         val itemId = intent.getStringExtra(EXTRA_ITEM_ID)
-        val action = intent.action
+        val expectedAt = intent.getLongExtra(EXTRA_REMINDER_AT, NO_REMINDER_AT).takeUnless { it == NO_REMINDER_AT }
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                handle(action, noteId, itemId)
+                handle(intent.action, noteId, itemId, expectedAt)
             } finally {
                 pendingResult.finish()
             }
         }
     }
 
-    suspend fun handle(action: String?, noteId: String, itemId: String?) {
+    /** expectedAt is mandatory for alarm delivery: action broadcasts do not arrive with a due time. */
+    suspend fun handle(action: String?, noteId: String, itemId: String?, expectedAt: Long? = null) {
         if (action == ACTION_SNOOZE || action == ACTION_MARK_DONE) {
             actionHandler.handle(action, noteId, itemId)
             return
         }
+        val effectiveAt = expectedAt
+        if (effectiveAt == null || !repository.isReminderCurrent(noteId, itemId, effectiveAt)) {
+            // A stale/cleared/edited or forged delivery must not change current desired state or notify.
+            notifications.cancel(noteId, itemId)
+            return
+        }
         val note = repository.getNote(noteId)
-        if (note == null) {
+        val item = itemId?.let { id -> note?.activeItems?.firstOrNull { it.id == id } }
+        if (note == null || (itemId != null && (item == null || item.checked))) {
             notifications.cancel(noteId, itemId)
-            return
-        }
-        val item = itemId?.let { id -> note.activeItems.firstOrNull { it.id == id } }
-        if (itemId != null && item == null) {
-            notifications.cancel(noteId, itemId)
-            return
-        }
-        if (item?.checked == true) {
-            repository.setItemReminder(item.id, null)
             return
         }
         val text = item?.text ?: note.note.body
         val title = note.note.body.lineSequence().firstOrNull { it.isNotBlank() }
-            ?: if (itemId != null) {
-                appContext.getString(R.string.notification_checklist)
-            } else {
-                appContext.getString(R.string.notification_note)
-            }
-        // Clear the fired reminder before posting, and regardless of whether a
-        // notification can be posted: a stored past `reminderAt` would otherwise
-        // keep the list row marked Overdue forever with no notification to
-        // dismiss and no alarm left to clear it.
-        if (itemId != null) {
-            repository.setItemReminder(itemId, null)
-        } else {
-            repository.setNoteReminder(noteId, null)
-        }
+            ?: appContext.getString(if (itemId != null) R.string.notification_checklist else R.string.notification_note)
+        if (itemId != null) repository.setItemReminder(itemId, null) else repository.setNoteReminder(noteId, null)
         if (!notifications.canPost()) return
         notifications.show(noteId, itemId, text.ifBlank { appContext.getString(R.string.notification_reminder) }, title)
     }
@@ -75,6 +62,7 @@ class ReminderReceiver : BroadcastReceiver() {
     companion object {
         const val EXTRA_NOTE_ID = "noteId"
         const val EXTRA_ITEM_ID = "itemId"
+        const val EXTRA_REMINDER_AT = "reminderAt"
         const val ACTION_SNOOZE = "com.crowleysimon.notes.SNOOZE"
         const val ACTION_MARK_DONE = "com.crowleysimon.notes.MARK_DONE"
     }

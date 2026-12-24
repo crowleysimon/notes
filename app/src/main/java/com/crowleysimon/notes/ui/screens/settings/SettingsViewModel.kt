@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.crowleysimon.notes.data.ExportSerializer
+import com.crowleysimon.notes.data.SafeDocumentWriter
 import com.crowleysimon.notes.settings.HintBarStyle
 import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.settings.ThemeMode
@@ -25,6 +26,7 @@ class SettingsViewModel @Inject constructor(
     private val exportSerializer: ExportSerializer,
     private val clock: Clock,
     private val settings: SettingsStore,
+    private val safeDocumentWriter: SafeDocumentWriter,
 ) : ViewModel() {
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
@@ -69,17 +71,13 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val success = withContext(Dispatchers.IO) {
                 runCatching {
-                    resolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(content().toByteArray())
-                    } ?: return@runCatching false
+                    // Serialization is a read-only operation and MUST precede opening the destination.
+                    val serialized = content().toByteArray(Charsets.UTF_8)
+                    safeDocumentWriter.replace(resolver, uri, serialized)
                     true
                 }.getOrDefault(false)
             }
-            if (!success) {
-                withContext(Dispatchers.IO) {
-                    runCatching { resolver.delete(uri, null, null) }
-                }
-            }
+            // Never delete a user-selected URI: it may be the last good backup or an unrelated existing document.
             onResult(success)
         }
     }

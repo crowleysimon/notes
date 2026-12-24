@@ -1,9 +1,11 @@
 package com.crowleysimon.notes.ui.screens.dictate
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
+import java.util.UUID
 import com.crowleysimon.notes.voice.VoiceCapture
 import com.crowleysimon.notes.voice.VoiceState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,6 +40,8 @@ sealed interface CaptureMode {
         val text: String,
         val utterances: List<String>,
         val onTypedNoteCreated: ((String) -> Unit)? = null,
+        val operationId: String? = null,
+        val reconciling: Boolean = false,
     ) : CaptureMode
 
     data class Saved(val noteId: String, val appendedItemIds: List<String>) : CaptureMode
@@ -48,10 +52,13 @@ class DictateViewModel @Inject constructor(
     private val repository: NotesRepository,
     private val voice: VoiceCapture,
     private val cleanup: ReminderCleanup,
+    private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     val voiceState: StateFlow<VoiceState> = voice.state
     val transcript: StateFlow<String> = voice.transcript
     val amplitude: StateFlow<Float> = voice.amplitude
+
+    private data class BoundedWrite<T>(val value: T?, val pending: Boolean)
 
     private val _mode = MutableStateFlow<CaptureMode>(CaptureMode.Listening)
     val mode: StateFlow<CaptureMode> = _mode.asStateFlow()
@@ -108,13 +115,14 @@ class DictateViewModel @Inject constructor(
 
     fun retrySave() {
         val failed = _mode.value as? CaptureMode.SaveFailed ?: return
+        if (failed.reconciling) return
         if (!_mode.compareAndSet(failed, CaptureMode.Saving)) return
         viewModelScope.launch {
             try {
                 if (failed.onTypedNoteCreated != null) {
-                    saveTypedNote(failed.text, failed.onTypedNoteCreated)
+                    saveTypedNote(failed.text, failed.onTypedNoteCreated, failed.operationId)
                 } else {
-                    save(failed.appendToNoteId, failed.text, failed.utterances)
+                    save(failed.appendToNoteId, failed.text, failed.utterances, failed.operationId)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -125,61 +133,111 @@ class DictateViewModel @Inject constructor(
     }
 
     fun discardSave() {
-        if (_mode.value !is CaptureMode.SaveFailed) return
+        val failed = _mode.value as? CaptureMode.SaveFailed ?: return
+        if (failed.reconciling) return
+        // The token belongs to this attempt, including failures that happened before
+        // SaveFailed was constructed. Never leave it for an unrelated future note.
+        savedState.remove<String>(PENDING_OPERATION_KEY)
         voice.cancel()
         _mode.value = CaptureMode.Listening
     }
 
-    /**
-     * Bounds the repository write. A timeout returns null, which becomes the
-     * same retryable state as a thrown exception, so Saving can never outlive
-     * a hung DAO call. The watchdog waits on the real-time scheduler: a
-     * virtual-time timeout can fire in a unit test while a real DAO write is
-     * still in flight, which would make a healthy save fail.
-     */
-    private suspend fun <T> runBoundedWrite(block: suspend () -> T): T? {
+    private suspend fun <T> runBoundedWrite(
+        block: suspend () -> T,
+        onCompleted: (T) -> Unit,
+    ): BoundedWrite<T> {
         val write = viewModelScope.async { block() }
         val completed = withContext(Dispatchers.Default) {
             withTimeoutOrNull(SAVE_TIMEOUT_MILLIS) { write.await() }
         }
-        if (completed == null) {
-            write.cancel()
-        }
-        return completed
-    }
-
-    private suspend fun save(appendToNoteId: String?, text: String, utterances: List<String>) {
-        val saved = runBoundedWrite {
-            if (appendToNoteId != null) {
-                CaptureMode.Saved(
-                    appendToNoteId,
-                    repository.appendItems(
-                        appendToNoteId,
-                        utterances.ifEmpty { listOf(text) },
-                    ),
-                )
-            } else {
-                CaptureMode.Saved(repository.createTextNote(text), emptyList())
+        val pending = completed == null && !write.isCompleted
+        if (pending) {
+            // Do not offer Retry until the original operation has committed or failed. Cancellation is
+            // not evidence that a transactional write rolled back; the persisted token closes that gap.
+            viewModelScope.launch {
+                try {
+                    onCompleted(write.await())
+                } catch (_: CancellationException) {
+                    (_mode.value as? CaptureMode.SaveFailed)?.let {
+                        _mode.compareAndSet(it, it.copy(reconciling = false))
+                    }
+                } catch (_: Exception) {
+                    (_mode.value as? CaptureMode.SaveFailed)?.let {
+                        _mode.compareAndSet(it, it.copy(reconciling = false))
+                    }
+                }
             }
-        } ?: CaptureMode.SaveFailed(appendToNoteId, text, utterances)
-        _mode.compareAndSet(CaptureMode.Saving, saved)
+        }
+        return BoundedWrite(completed, pending)
     }
 
-    private suspend fun saveTypedNote(text: String, onCreated: (String) -> Unit) {
-        val noteId = runBoundedWrite { repository.createTextNote(text) }
+    private fun beginOperation(): String = savedState[PENDING_OPERATION_KEY]
+        ?: UUID.randomUUID().toString().also { savedState[PENDING_OPERATION_KEY] = it }
+
+    private fun finishOperation(operationId: String): Boolean {
+        if (savedState.get<String>(PENDING_OPERATION_KEY) == operationId) {
+            savedState.remove<String>(PENDING_OPERATION_KEY)
+        }
+        val state = _mode.value
+        return state is CaptureMode.Saving ||
+            (state is CaptureMode.SaveFailed && state.reconciling)
+    }
+
+    private suspend fun save(appendToNoteId: String?, text: String, utterances: List<String>, operationId: String? = null) {
+        val token = operationId ?: beginOperation()
+        val outcome = runBoundedWrite(
+            block = {
+                if (appendToNoteId != null) {
+                    CaptureMode.Saved(
+                        appendToNoteId,
+                        repository.appendItems(appendToNoteId, utterances.ifEmpty { listOf(text) }, token),
+                    )
+                } else {
+                    CaptureMode.Saved(repository.createTextNote(text, token), emptyList())
+                }
+            },
+            onCompleted = { if (finishOperation(token)) _mode.value = it },
+        )
+        val saved = outcome.value ?: CaptureMode.SaveFailed(
+            appendToNoteId, text, utterances, operationId = token,
+            reconciling = outcome.pending,
+        )
+        if (saved is CaptureMode.SaveFailed) {
+            _mode.compareAndSet(CaptureMode.Saving, saved)
+            if (!saved.reconciling) finishOperation(token)
+        } else if (saved is CaptureMode.Saved && finishOperation(token)) {
+            _mode.compareAndSet(CaptureMode.Saving, saved)
+        }
+    }
+
+    private suspend fun saveTypedNote(text: String, onCreated: (String) -> Unit, operationId: String? = null) {
+        val token = operationId ?: beginOperation()
+        val outcome = runBoundedWrite(
+            block = { repository.createTextNote(text, token) },
+            onCompleted = { id ->
+                if (finishOperation(token)) {
+                    _mode.value = CaptureMode.Saved(id, emptyList())
+                    onCreated(id)
+                }
+            },
+        )
+        val noteId = outcome.value
         if (noteId != null) {
-            _mode.compareAndSet(CaptureMode.Saving, CaptureMode.Saved(noteId, emptyList()))
-            onCreated(noteId)
+            if (finishOperation(token)) {
+                _mode.value = CaptureMode.Saved(noteId, emptyList())
+                onCreated(noteId)
+            }
         } else {
-            _mode.compareAndSet(
-                CaptureMode.Saving,
-                CaptureMode.SaveFailed(
-                    appendToNoteId = null,
-                    text = text,
-                    utterances = emptyList(),
-                    onTypedNoteCreated = onCreated,
-                ),
+            val failed = CaptureMode.SaveFailed(
+                appendToNoteId = null,
+                text = text,
+                utterances = emptyList(),
+                onTypedNoteCreated = onCreated,
+                operationId = token,
+                reconciling = outcome.pending,
             )
+            _mode.compareAndSet(CaptureMode.Saving, failed)
+            if (!failed.reconciling) finishOperation(token)
         }
     }
 
@@ -196,6 +254,7 @@ class DictateViewModel @Inject constructor(
                 appendToNoteId = appendToNoteId,
                 text = text,
                 utterances = voice.utterances.value.map { it.trim() }.filter { it.isNotEmpty() },
+                operationId = savedState[PENDING_OPERATION_KEY],
             ),
         )
     }
@@ -246,6 +305,7 @@ class DictateViewModel @Inject constructor(
                             text = text,
                             utterances = emptyList(),
                             onTypedNoteCreated = onCreated,
+                            operationId = savedState[PENDING_OPERATION_KEY],
                         ),
                     )
                 }
@@ -272,5 +332,6 @@ class DictateViewModel @Inject constructor(
     companion object {
         const val FLUSH_TIMEOUT_MILLIS = 1_500L
         const val SAVE_TIMEOUT_MILLIS = 5_000L
+        private const val PENDING_OPERATION_KEY = "dictate.pendingOperationId"
     }
 }

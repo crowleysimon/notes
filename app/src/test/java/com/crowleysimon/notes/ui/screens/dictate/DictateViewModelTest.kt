@@ -25,6 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import androidx.lifecycle.SavedStateHandle
 
 @RunWith(RobolectricTestRunner::class)
 class DictateViewModelTest {
@@ -51,7 +52,8 @@ class DictateViewModelTest {
         viewModel = DictateViewModel(
             repository,
             voice,
-            ReminderCleanup(repository, scheduler, ReminderNotifications(context)),
+            ReminderCleanup(repository, scheduler, ReminderNotifications(context, repository)),
+            SavedStateHandle(),
         )
     }
 

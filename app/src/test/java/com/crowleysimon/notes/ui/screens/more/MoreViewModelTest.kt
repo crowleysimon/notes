@@ -53,7 +53,7 @@ class MoreViewModelTest {
         scheduler = FakeReminderScheduler()
         viewModel = MoreViewModel(
             repository,
-            ReminderCleanup(repository, scheduler, ReminderNotifications(context)),
+            ReminderCleanup(repository, scheduler, ReminderNotifications(context, repository)),
         )
     }
 
@@ -66,7 +66,7 @@ class MoreViewModelTest {
     fun `deleting a note cancels its alarm and posted notification`() = runTest {
         val noteId = repository.createTextNote("Call Mum")
         repository.setNoteReminder(noteId, clock.millis() + 60_000)
-        ReminderNotifications(context).show(noteId, null, "Call Mum", "Call Mum")
+        ReminderNotifications(context, repository).show(noteId, null, "Call Mum", "Call Mum")
 
         viewModel.deleteNote(noteId)
         advanceUntilIdle()
@@ -81,7 +81,7 @@ class MoreViewModelTest {
         val listId = repository.createChecklist("Shopping", listOf("Milk"))
         val itemId = repository.observeNote(listId).first()!!.activeItems.single().id
         repository.setItemReminder(itemId, clock.millis() + 60_000)
-        ReminderNotifications(context).show(listId, itemId, "Milk", "Shopping")
+        ReminderNotifications(context, repository).show(listId, itemId, "Milk", "Shopping")
 
         viewModel.deleteItem(listId, itemId)
         advanceUntilIdle()
@@ -96,7 +96,7 @@ class MoreViewModelTest {
         val listId = repository.createChecklist("Shopping", listOf("Milk"))
         val itemId = repository.observeNote(listId).first()!!.activeItems.single().id
         repository.setItemReminder(itemId, clock.millis() + 60_000)
-        ReminderNotifications(context).show(listId, itemId, "Milk", "Shopping")
+        ReminderNotifications(context, repository).show(listId, itemId, "Milk", "Shopping")
 
         viewModel.deleteNote(listId)
         advanceUntilIdle()

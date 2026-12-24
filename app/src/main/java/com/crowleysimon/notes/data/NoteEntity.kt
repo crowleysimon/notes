@@ -16,5 +16,6 @@ data class NoteEntity(
     val reminderAt: Long?,
     val createdAt: Long,
     val updatedAt: Long,
-    val deletedAt: Long?,
+    val deletedAt: Long? = null,
+    val revision: Long = 1,
 )

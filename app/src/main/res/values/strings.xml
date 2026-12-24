@@ -1,4 +1,5 @@
 <resources>
+    <string name="edit_save_conflict">This note changed in another editor. Your draft was kept; close to discard it, or copy your text before reloading.</string>
     <string name="app_name">Notes</string>
 
     <!-- Shared words -->

@@ -3,7 +3,11 @@ package com.crowleysimon.notes.reminders
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.crowleysimon.notes.data.NotesDatabase
+import com.crowleysimon.notes.data.NotesRepository
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Before
@@ -16,12 +20,20 @@ class ReminderNotificationsTest {
     private lateinit var context: Context
     private lateinit var manager: NotificationManager
     private lateinit var notifications: ReminderNotifications
+    private lateinit var database: NotesDatabase
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         manager = context.getSystemService(NotificationManager::class.java)
-        notifications = ReminderNotifications(context)
+        database = Room.inMemoryDatabaseBuilder(context, NotesDatabase::class.java)
+            .allowMainThreadQueries().build()
+        notifications = ReminderNotifications(context, NotesRepository(database.notesDao(), java.time.Clock.systemUTC()))
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
     }
 
     @Test

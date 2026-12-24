@@ -76,6 +76,18 @@ class NotesRepository(
         displayTitles = displayTitles,
         statusSink = statusStore,
     )
+    suspend fun updateBody(noteId: String, body: String) {
+        dao.updateText(noteId, body, clock.millis())
+    }
+
+    suspend fun snoozeReminder(noteId: String, itemId: String?, at: Long): ReminderTarget? {
+        return dao.snoozeReminder(noteId, itemId, at, clock.millis()).also { refreshStatusSnapshot() }
+    }
+
+    /** Legacy host/test lookup, never used to deliver an alarm or action. */
+    suspend fun reminderTarget(noteId: String, itemId: String?): ReminderTarget? =
+        dao.reminderTarget(noteId, itemId, null)
+
     fun observeNotes(): Flow<List<NoteListItem>> =
         dao.observeNotes().map { notes -> notes.map { it.toListItem() } }
 
@@ -85,28 +97,15 @@ class NotesRepository(
 
     suspend fun exportSnapshot(): List<NoteWithItems> = dao.exportNotes()
 
-    suspend fun createTextNote(body: String): String {
+    suspend fun createTextNote(body: String, operationId: String = UUID.randomUUID().toString()): String {
         val now = clock.millis()
-        val id = UUID.randomUUID().toString()
-        dao.upsertNote(
-            NoteEntity(
-                id = id,
-                kind = NoteKind.TEXT,
-                body = body.trim(),
-                pinned = false,
-                reminderAt = null,
-                createdAt = now,
-                updatedAt = now,
-                deletedAt = null,
-            ),
-        )
-        return id
+        return dao.createTextNote(UUID.randomUUID().toString(), body.trim(), now, now, operationId)
     }
 
-    suspend fun createChecklist(title: String, items: List<String> = emptyList()): String {
+    suspend fun createChecklist(title: String, items: List<String> = emptyList(), operationId: String = UUID.randomUUID().toString()): String {
         val now = clock.millis()
         val id = UUID.randomUUID().toString()
-        dao.createChecklist(
+        return dao.createNoteOnce(
             NoteEntity(
                 id = id,
                 kind = NoteKind.CHECKLIST,
@@ -118,20 +117,25 @@ class NotesRepository(
                 deletedAt = null,
             ),
             cleanTexts(items),
-            now,
-        )
-        return id
+            operationId,
+        ).noteId
     }
 
-    suspend fun appendItems(noteId: String, texts: List<String>): List<String> {
+    suspend fun appendItems(noteId: String, texts: List<String>, operationId: String = UUID.randomUUID().toString()): List<String> {
         val clean = cleanTexts(texts)
         if (clean.isEmpty()) return emptyList()
-        return dao.appendItems(noteId, clean, clock.millis()).map { it.id }
+        return dao.addChecklistItems(noteId, clean, clock.millis(), operationId)
     }
 
-    suspend fun updateBody(noteId: String, body: String) {
-        dao.updateBody(noteId, body.trim(), clock.millis())
-        refreshStatusSnapshot()
+    suspend fun getWriteOperation(operationId: String): WriteOperationEntity? = dao.findWriteOperation(operationId)
+
+    suspend fun updateText(noteId: String, body: String, expectedRevision: Long): TextSaveResult {
+        val changed = dao.updateTextIfUnchanged(noteId, body.trim(), clock.millis(), expectedRevision)
+        if (changed == 1) {
+            refreshStatusSnapshot()
+            return TextSaveResult.Saved
+        }
+        return if (dao.getNoteEntity(noteId) == null) TextSaveResult.Missing else TextSaveResult.Conflict
     }
 
     suspend fun updateItemText(itemId: String, text: String) {
@@ -160,7 +164,7 @@ class NotesRepository(
     }
 
     suspend fun deleteItem(itemId: String) {
-        dao.softDeleteItem(itemId, clock.millis())
+        dao.deleteItem(itemId, clock.millis())
         refreshStatusSnapshot()
     }
 
@@ -188,16 +192,35 @@ class NotesRepository(
         refreshStatusSnapshot()
     }
 
-    suspend fun reminderTarget(noteId: String, itemId: String?): ReminderTarget? {
-        val note = dao.getNote(noteId) ?: return null
-        val item = itemId?.let { dao.getItem(it) }
-        return ReminderTarget(
-            noteId = noteId,
-            itemId = itemId,
-            text = item?.text ?: note.note.body.ifBlank { "Note" },
-            noteTitle = note.note.body.ifBlank { "Checklist" },
-        )
+    suspend fun purgeExpired(retentionMillis: Long = 86_400_000L) {
+        require(retentionMillis >= 86_400_000L) { "Undo and recovery operations are retained for at least one day" }
+        val cutoff = clock.millis() - retentionMillis
+        dao.pruneExpired(cutoff, clock.millis() - MAX_WRITE_OPERATION_RETENTION_MILLIS)
+        refreshStatusSnapshot()
     }
+
+    suspend fun cancelReminder(target: ReminderTarget) {
+        dao.enqueueReminderState(target, null, clock.millis())
+    }
+
+    suspend fun reminderOperation(target: ReminderTarget) = dao.reminderOperation(target.key())
+
+    suspend fun reminderOperations() = dao.reminderOperations()
+
+    suspend fun markReminderApplied(operation: ReminderOperationEntity) =
+        dao.markReminderApplied(operation.targetKey, operation.revision)
+
+    suspend fun markReminderFailed(operation: ReminderOperationEntity, error: Throwable) =
+        dao.markReminderFailed(operation.targetKey, error::class.java.simpleName, operation.revision)
+
+    fun observeReminderError() = dao.observeReminderError()
+
+    suspend fun consumeReminder(noteId: String, itemId: String?, markDone: Boolean): ReminderTarget? =
+        dao.consumeReminder(noteId, itemId, markDone, clock.millis())
+
+    /** A delivered broadcast is valid only for the exact currently persisted due instant. */
+    suspend fun isReminderCurrent(noteId: String, itemId: String?, expectedAt: Long): Boolean =
+        (if (itemId == null) dao.currentNoteReminder(noteId) else dao.currentItemReminder(noteId, itemId)) == expectedAt
 
     fun search(query: String): Flow<List<SearchResult>> {
         val trimmed = query.trim()
@@ -206,13 +229,14 @@ class NotesRepository(
         }
         val escaped = escapeLike(trimmed)
         return kotlinx.coroutines.flow.combine(
-            dao.searchNotes(escaped, displayTitles.emptyNote, displayTitles.checklist),
+            dao.searchNoteEntities(escaped, displayTitles.emptyNote, displayTitles.checklist),
             dao.searchItemNoteIds(escaped),
         ) { notes, itemNoteIds ->
             val byId = LinkedHashMap<String, SearchResult>()
             notes.forEach { note ->
-                val listItem = note.toListItem()
-                byId[note.note.id] = SearchResult(note.note.id, listItem.title, listItem.snippet)
+                val withItems = NoteWithItems(note, dao.activeItemsForNote(note.id))
+                val listItem = withItems.toListItem()
+                byId[note.id] = SearchResult(note.id, listItem.title, listItem.snippet)
             }
             itemNoteIds.forEach { noteId ->
                 if (!byId.containsKey(noteId)) {
@@ -229,7 +253,7 @@ class NotesRepository(
     suspend fun futureReminders(): List<FutureReminder> {
         val now = clock.millis()
         val notes = dao.notesWithReminders()
-        val items = dao.itemsWithReminders().filter { !it.checked }
+        val items = dao.reminderItemsWithActiveParents().filter { !it.checked }
         val noteById = dao.activeNotes().associateBy { it.id }
         val fromNotes = notes.mapNotNull { note ->
             note.reminderAt?.takeIf { it > now }?.let { at ->
@@ -274,7 +298,7 @@ class NotesRepository(
 
     private suspend fun activeReminders(): List<ActiveReminder> {
         val notes = dao.notesWithReminders()
-        val items = dao.itemsWithReminders().filter { !it.checked }
+        val items = dao.reminderItemsWithActiveParents().filter { !it.checked }
         val activeNoteIds = dao.activeNotes().map { it.id }.toSet()
         val fromNotes = notes.mapNotNull { note ->
             note.reminderAt?.let { at ->
@@ -296,6 +320,10 @@ class NotesRepository(
             }
         }
         return fromNotes + fromItems
+    }
+
+    private companion object {
+        const val MAX_WRITE_OPERATION_RETENTION_MILLIS = 30L * 86_400_000L
     }
 
     private fun cleanTexts(texts: List<String>): List<String> =

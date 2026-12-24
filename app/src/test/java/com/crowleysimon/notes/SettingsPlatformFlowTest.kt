@@ -305,8 +305,11 @@ class SettingsPlatformFlowTest {
         focusRow(4)
         val uri = Uri.parse("content://test/notes.json")
         val written = StringBuilder()
-        shadowOf(composeRule.activity.contentResolver)
-            .registerOutputStream(uri, appendingTo(written))
+        shadowOf(composeRule.activity.contentResolver).apply {
+            // The document picker has already created an empty target before returning its URI.
+            registerInputStream(uri, java.io.ByteArrayInputStream(ByteArray(0)))
+            registerOutputStream(uri, appendingTo(written))
+        }
 
         centre()
         shadowOf(composeRule.activity).receiveResult(

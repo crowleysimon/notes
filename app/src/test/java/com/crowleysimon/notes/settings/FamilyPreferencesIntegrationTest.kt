@@ -16,6 +16,7 @@ import com.crowleysimon.family.ui.prefs.FamilyPreferencesContract
 import com.crowleysimon.notes.data.ExportSerializer
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.data.SafeDocumentWriter
 import com.crowleysimon.notes.testing.MainDispatcherRule
 import com.crowleysimon.notes.ui.screens.settings.SettingsViewModel
 import java.io.File
@@ -96,6 +97,7 @@ class FamilyPreferencesIntegrationTest {
             exportSerializer = ExportSerializer(NotesRepository(database.notesDao(), clock), clock),
             clock = clock,
             settings = store,
+            safeDocumentWriter = SafeDocumentWriter(context),
         )
         try {
             // Follows family provider when no local override is saved.

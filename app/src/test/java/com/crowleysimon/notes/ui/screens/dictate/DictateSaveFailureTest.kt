@@ -21,17 +21,18 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.R
-import com.crowleysimon.notes.data.NoteEntity
 import com.crowleysimon.notes.data.NotesDao
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
+import androidx.lifecycle.SavedStateHandle
 import com.crowleysimon.notes.testing.FakeVoiceCapture
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -83,7 +84,8 @@ class DictateSaveFailureTest {
         viewModel = DictateViewModel(
             repository,
             voice,
-            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context)),
+            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context, repository)),
+            SavedStateHandle(),
         )
         backPresses = 0
     }
@@ -123,12 +125,16 @@ class DictateSaveFailureTest {
     }
 
     private fun awaitSaveFailed(timeoutMillis: Long = 10_000) {
-        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
-            org.robolectric.shadows.ShadowLooper.idleMainLooper()
-            viewModel.mode.value is CaptureMode.SaveFailed &&
-                composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+        try {
+            composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                viewModel.mode.value is CaptureMode.SaveFailed &&
+                    composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.waitForIdle()
+        } catch (error: Throwable) {
+            throw AssertionError("Expected SaveFailed/Retry, actual mode was ${viewModel.mode.value}", error)
         }
-        composeRule.waitForIdle()
     }
 
     @Test
@@ -138,7 +144,7 @@ class DictateSaveFailureTest {
         speak("Hung note")
         stopAndSave()
 
-        assertTrue(viewModel.mode.value is CaptureMode.Saving)
+        assertTrue("save should begin, was ${viewModel.mode.value}", viewModel.mode.value is CaptureMode.Saving)
         composeRule.onNodeWithText(context.getString(R.string.dictate_saving)).assertIsDisplayed()
 
         // The five-second watchdog is the only thing that fires here: the fake
@@ -152,12 +158,12 @@ class DictateSaveFailureTest {
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
         composeRule.onNodeWithText("Discard").assertIsDisplayed()
 
-        // Back used to be swallowed while Saving; once the watchdog has fired
-        // it must discard the stuck save and leave the screen.
+        // Back may leave an unsettled write, but it must not claim that the
+        // in-flight transaction was discarded or permit a duplicate Retry.
         pressBack()
 
         assertEquals(1, backPresses)
-        assertTrue(viewModel.mode.value is CaptureMode.Listening)
+        assertTrue("an unsettled write stays reconciling after navigation", (viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
     }
 
     @Test
@@ -278,7 +284,7 @@ class DictateSaveFailureTest {
         composeRule.runOnIdle { viewModel.createTypedNote { } }
         composeRule.waitForIdle()
 
-        assertTrue(viewModel.mode.value is CaptureMode.Saving)
+        assertTrue("save should begin, was ${viewModel.mode.value}", viewModel.mode.value is CaptureMode.Saving)
         composeRule.waitUntil(timeoutMillis = 8_000) {
             composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
         }
@@ -287,8 +293,32 @@ class DictateSaveFailureTest {
         assertTrue(viewModel.mode.value is CaptureMode.SaveFailed)
         pressBack()
         assertEquals(1, backPresses)
-        assertTrue(viewModel.mode.value is CaptureMode.Listening)
+        assertTrue("an unsettled write stays reconciling after navigation", (viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
     }
+
+    @Test
+    fun `a delayed committed save cannot be duplicated by Retry`() {
+        val gate = CompletableDeferred<Unit>()
+        dao.createGate = gate
+        setScreen()
+        speak("Exactly once after a delayed commit")
+        stopAndSave()
+
+        awaitSaveFailed()
+        assertTrue("the original write must finish before Retry", (viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
+        viewModel.retrySave()
+        assertTrue(repositoryNotesCount() == 0)
+
+        gate.complete(Unit)
+        composeRule.waitUntil(timeoutMillis = 2_000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            viewModel.mode.value is CaptureMode.Saved
+        }
+        viewModel.retrySave()
+        assertEquals(1, repositoryNotesCount())
+    }
+
+    private fun repositoryNotesCount(): Int = runBlocking { repository.observeNotes().first().size }
 
     private enum class WriteBehaviour { Delegate, Hang, ThrowOnce }
 
@@ -300,10 +330,18 @@ class DictateSaveFailureTest {
         private val delegate: NotesDao,
     ) : NotesDao by delegate {
         var writes = WriteBehaviour.Delegate
+        var createGate: CompletableDeferred<Unit>? = null
 
-        override suspend fun upsertNote(note: NoteEntity) {
+        override suspend fun createTextNote(
+            id: String,
+            body: String,
+            createdAt: Long,
+            updatedAt: Long,
+            operationId: String,
+        ): String {
+            createGate?.await()
             when (writes) {
-                WriteBehaviour.Delegate -> delegate.upsertNote(note)
+                WriteBehaviour.Delegate -> return delegate.createTextNote(id, body, createdAt, updatedAt, operationId)
                 WriteBehaviour.Hang -> awaitCancellation()
                 WriteBehaviour.ThrowOnce -> {
                     writes = WriteBehaviour.Delegate

@@ -41,6 +41,8 @@ data class IncomingNoteDraft(
     }
 }
 
+data class ImportTooLargeException(val maxBytes: Int) : Exception()
+
 object IncomingNoteIntent {
     /** Cap external file reads so oversized files cannot OOM a small handset. */
     const val MAX_VIEW_BYTES: Int = 128 * 1024
@@ -124,8 +126,9 @@ object IncomingNoteIntent {
     }
 
     internal fun readBoundedUtf8(input: InputStream, maxBytes: Int = MAX_VIEW_BYTES): String {
-        if (maxBytes <= 0) return ""
-        val buffer = ByteArray(minOf(8 * 1024, maxBytes))
+        require(maxBytes >= 0) { "maxBytes must be nonnegative" }
+        if (maxBytes == 0 && input.read() != -1) throw ImportTooLargeException(maxBytes)
+        val buffer = ByteArray(maxOf(1, minOf(8 * 1024, maxBytes)))
         val out = ByteArrayOutputStream()
         var remaining = maxBytes
         while (remaining > 0) {
@@ -135,6 +138,8 @@ object IncomingNoteIntent {
             out.write(buffer, 0, read)
             remaining -= read
         }
+        // A complete file is the only acceptable payload: never interpret a partial code point/prefix.
+        if (input.read() != -1) throw ImportTooLargeException(maxBytes)
         return String(out.toByteArray(), Charsets.UTF_8)
             .removePrefix("\uFEFF")
             .replace("\r\n", "\n")
@@ -153,6 +158,8 @@ object IncomingNoteIntent {
             contentResolver.openInputStream(uri)?.use { stream ->
                 readBoundedUtf8(stream, maxBytes)
             }
+        } catch (tooLarge: ImportTooLargeException) {
+            throw tooLarge
         } catch (_: Exception) {
             null
         }

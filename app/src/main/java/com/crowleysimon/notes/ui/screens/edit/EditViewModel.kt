@@ -1,12 +1,16 @@
 package com.crowleysimon.notes.ui.screens.edit
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.crowleysimon.notes.data.NoteKind
 import com.crowleysimon.notes.data.NoteWithItems
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.data.TextSaveResult
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -15,64 +19,105 @@ import kotlinx.coroutines.launch
 class EditViewModel @Inject constructor(
     private val repository: NotesRepository,
     private val cleanup: ReminderCleanup,
+    private val savedState: SavedStateHandle,
 ) : ViewModel() {
+    private val inFlight = AtomicBoolean(false)
+
     fun observeNote(noteId: String): Flow<NoteWithItems?> = repository.observeNote(noteId)
 
-    fun save(noteId: String, body: String, onResult: (Boolean) -> Unit) =
-        save(noteId, null, body, onResult)
+    fun save(noteId: String, body: String, onResult: (Boolean) -> Unit) = save(noteId, null, body, onResult)
 
-    /**
-     * Reports true only when the typed text was actually appended (or there
-     * was no text to lose). A non-blank item whose note was deleted while
-     * the editor was open must report false instead of a false success, so
-     * the caller keeps the draft on screen rather than silently dropping it.
-     */
     fun addItem(noteId: String, text: String, onResult: (Boolean) -> Unit) {
+        addItem(noteId, text, operationId(noteId, "item")) { result -> onResult(result == TextSaveResult.Saved) }
+    }
+
+    fun addItem(noteId: String, text: String, attemptId: String, onResult: (TextSaveResult) -> Unit) {
+        if (!inFlight.compareAndSet(false, true)) return
         viewModelScope.launch {
-            if (text.isBlank()) {
-                onResult(true)
-                return@launch
+            try {
+                val result = try {
+                    if (text.isNotBlank() && repository.getNote(noteId) != null) {
+                        val items = repository.appendItems(noteId, listOf(text), attemptId)
+                        if (items.isNotEmpty() || repository.getWriteOperation(attemptId) != null) {
+                            TextSaveResult.Saved
+                        } else {
+                            TextSaveResult.Missing
+                        }
+                    } else if (text.isBlank()) {
+                        TextSaveResult.Saved
+                    } else {
+                        TextSaveResult.Missing
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    TextSaveResult.Failed
+                }
+                if (result == TextSaveResult.Saved) savedState.remove<String>(key(noteId, "item"))
+                onResult(result)
+            } finally {
+                inFlight.set(false)
             }
-            if (repository.getNote(noteId) == null) {
-                onResult(false)
-                return@launch
-            }
-            onResult(repository.appendItems(noteId, listOf(text)).isNotEmpty())
         }
     }
 
     fun save(noteId: String, itemId: String?, body: String, onResult: (Boolean) -> Unit) {
-        viewModelScope.launch {
-            if (itemId != null) {
-                // A blank edit keeps the item; deletion has its own menu action.
-                if (body.isBlank()) {
-                    onResult(true)
-                    return@launch
-                }
-                val target = repository.getNote(noteId)
-                if (target?.activeItems?.any { it.id == itemId } != true) {
-                    onResult(false)
-                    return@launch
-                }
-                repository.updateItemText(itemId, body)
-                onResult(true)
-                return@launch
-            }
-            val note = repository.getNote(noteId)
-            if (note == null) {
-                // Nothing typed was lost on a blank body; non-blank text
-                // whose note is gone is a failure the caller must surface.
-                onResult(body.isBlank())
-                return@launch
-            }
-            when {
-                body.isBlank() && note.note.kind == NoteKind.TEXT && note.activeItems.isEmpty() -> {
-                    cleanup.cancelForNote(noteId)
-                    repository.deleteNote(noteId)
-                }
-                else -> repository.updateBody(noteId, body)
-            }
-            onResult(true)
+        save(noteId, itemId, body, null, operationId(noteId, itemId ?: "note")) {
+            onResult(it == TextSaveResult.Saved)
         }
     }
+
+    fun save(
+        noteId: String,
+        itemId: String?,
+        body: String,
+        expectedRevision: Long?,
+        attemptId: String,
+        onResult: (TextSaveResult) -> Unit,
+    ) {
+        if (!inFlight.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val result = try {
+                    if (itemId != null) {
+                        val target = repository.getNote(noteId)
+                        when {
+                            body.isBlank() -> TextSaveResult.Saved
+                            target?.activeItems?.any { it.id == itemId } != true -> TextSaveResult.Missing
+                            else -> {
+                                repository.updateItemText(itemId, body)
+                                TextSaveResult.Saved
+                            }
+                        }
+                    } else {
+                        val note = repository.getNote(noteId)
+                        when {
+                            note == null -> if (body.isBlank()) TextSaveResult.Saved else TextSaveResult.Missing
+                            body.isBlank() && note.note.kind == NoteKind.TEXT && note.activeItems.isEmpty() -> {
+                                cleanup.cancelForNote(noteId)
+                                repository.deleteNote(noteId)
+                                TextSaveResult.Saved
+                            }
+                            else -> repository.updateText(noteId, body, expectedRevision ?: note.note.revision)
+                        }
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    TextSaveResult.Failed
+                }
+                if (result == TextSaveResult.Saved) savedState.remove<String>(key(noteId, itemId ?: "note"))
+                onResult(result)
+            } finally {
+                inFlight.set(false)
+            }
+        }
+    }
+
+    /** Recreated editors must retain the operation token as well as the user-entered text. */
+    fun operationId(noteId: String, itemId: String): String = savedState[key(noteId, itemId)] ?: run {
+        UUID.randomUUID().toString().also { savedState[key(noteId, itemId)] = it }
+    }
+
+    private fun key(noteId: String, itemId: String) = "editorOperation:$noteId:$itemId"
 }

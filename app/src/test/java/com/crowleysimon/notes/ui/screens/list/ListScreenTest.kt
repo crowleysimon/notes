@@ -105,7 +105,7 @@ class ListScreenTest {
         controller = AppController(Navigator())
         viewModel = ListViewModel(
             repository,
-            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context)),
+            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context, repository)),
         )
     }
 

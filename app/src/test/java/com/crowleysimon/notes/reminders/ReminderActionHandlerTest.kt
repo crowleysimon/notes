@@ -42,7 +42,7 @@ class ReminderActionHandlerTest {
             .build()
         repository = NotesRepository(database.notesDao(), clock)
         scheduler = FakeReminderScheduler()
-        notifications = ReminderNotifications(context)
+        notifications = ReminderNotifications(context, repository)
         handler = ReminderActionHandler(
             repository = repository,
             scheduler = scheduler,

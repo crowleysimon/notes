@@ -63,6 +63,7 @@ fun RemindScreen(
     val currentReminder by remember(noteId, itemId) { viewModel.currentReminder(noteId, itemId) }
         .collectAsStateWithLifecycle(initialValue = null)
     val now by viewModel.now.collectAsStateWithLifecycle()
+    val syncError by viewModel.syncError.collectAsStateWithLifecycle()
     var notificationsGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -100,6 +101,15 @@ fun RemindScreen(
     }
 
     val warnings = buildList {
+        if (syncError != null) {
+            add(
+                RemindItem(
+                    "Reminder sync failed; saved and will retry",
+                    MaterialTheme.colorScheme.error,
+                    action = { viewModel.retrySync() },
+                ),
+            )
+        }
         if (!notificationsGranted) {
             add(
                 RemindItem(

@@ -15,7 +15,7 @@ import androidx.room.PrimaryKey
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("noteId"), Index("reminderAt")],
+    indices = [Index("noteId"), Index("reminderAt"), Index(value = ["noteId", "deletedAt", "position"])],
 )
 data class ChecklistItemEntity(
     @PrimaryKey val id: String,

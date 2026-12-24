@@ -10,6 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.ExportSerializer
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.data.SafeDocumentWriter
 import com.crowleysimon.notes.settings.HintBarStyle
 import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.settings.ThemeMode
@@ -27,6 +28,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -67,6 +69,7 @@ class SettingsViewModelTest {
         ExportSerializer(NotesRepository(database.notesDao(), clock), clock),
         clock,
         settings,
+        SafeDocumentWriter(ApplicationProvider.getApplicationContext()),
     )
 
     @Test
@@ -112,7 +115,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `failed export deletes the partial document and reports failure`() = runTest {
+    fun `failed export preserves selected document and reports failure`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val resolver = context.contentResolver
         val uri = Uri.parse("content://test/notes.json")
@@ -128,7 +131,7 @@ class SettingsViewModelTest {
         viewModel.exportJson(resolver, uri) { result.complete(it) }
 
         assertFalse(result.await())
-        assertEquals(listOf(uri), shadowOf(resolver).deletedUris)
+        assertTrue(shadowOf(resolver).deletedUris.isEmpty())
     }
 
     /**
