@@ -170,10 +170,7 @@ fun DictateScreen(
         when {
             mode is CaptureMode.Saving -> Unit
             mode is CaptureMode.SaveFailed -> {
-                // Navigation may leave while a non-cooperative write settles, but leaving does not
-                // prove rollback. Keep its token and reconciling state so no second write can start.
-                if (!(mode as CaptureMode.SaveFailed).reconciling) viewModel.discardSave()
-                onBack()
+                viewModel.backFromFailed(onBack)
             }
             mode is CaptureMode.Listening && transcript.isNotBlank() && !confirmingDiscard ->
                 confirmingDiscard = true
@@ -265,10 +262,7 @@ fun DictateScreen(
             is CaptureMode.SaveFailed -> SaveFailedContent(
                 transcript = current.text,
                 onRetry = viewModel::retrySave,
-                onDiscard = {
-                    viewModel.discardSave()
-                    onBack()
-                },
+                onDiscard = { viewModel.discardSave(onBack) },
                 modifier = Modifier.weight(1f),
             )
 

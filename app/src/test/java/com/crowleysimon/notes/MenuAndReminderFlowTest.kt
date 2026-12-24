@@ -651,7 +651,7 @@ class MenuAndReminderFlowTest {
         }
         runBlocking { scheduler.rescheduleAll() }
         assertEquals("the note and the item are both armed", 2, scheduledAlarms().size)
-        runBlocking { notifications.show(id, null, "Call Mum", "Call Mum") }
+        runBlocking { notifications.show(id, null, noteAt, "Call Mum", "Call Mum") }
         assertTrue(
             "precondition: a reminder notification is posted",
             postedNotifications().isNotEmpty(),

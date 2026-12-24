@@ -1,7 +1,8 @@
 package com.crowleysimon.notes.data
 
-import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import androidx.room.testing.MigrationTestHelper
+import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import java.time.Clock
 import java.time.Duration
@@ -27,6 +28,14 @@ class ArchitecturePersistenceTest {
     private val clock = TestClock()
     private lateinit var database: NotesDatabase
     private lateinit var repository: NotesRepository
+
+    @get:org.junit.Rule
+    val migrationHelper = MigrationTestHelper(
+        instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation(),
+        file = context.getDatabasePath("room-migration-fixture"),
+        driver = AndroidSQLiteDriver(),
+        databaseClass = NotesDatabase::class,
+    )
 
     @Before fun setUp() {
         database = Room.inMemoryDatabaseBuilder(context, NotesDatabase::class.java)
@@ -94,22 +103,30 @@ class ArchitecturePersistenceTest {
         assertNull(database.notesDao().getItemIncludingDeleted(expiredItem))
     }
 
-    @Test fun `v1 migration preserves content and registers all targets`() = runBlocking {
-        val path = context.getDatabasePath("v1-migration").apply { delete() }
-        SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
-            db.execSQL("CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, pinned INTEGER NOT NULL, reminderAt INTEGER, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deletedAt INTEGER)")
-            db.execSQL("CREATE TABLE checklist_items(id TEXT PRIMARY KEY NOT NULL, noteId TEXT NOT NULL, text TEXT NOT NULL, checked INTEGER NOT NULL, position INTEGER NOT NULL, reminderAt INTEGER, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deletedAt INTEGER, FOREIGN KEY(noteId) REFERENCES notes(id) ON DELETE CASCADE)")
-            db.execSQL("INSERT INTO notes VALUES ('legacy','TEXT','preserved',0,1234,1,2,NULL)")
-            db.execSQL("INSERT INTO checklist_items VALUES ('child','legacy','child text',0,0,NULL,1,2,NULL)")
-            db.version = 1
+    @Test fun `v1 fixture migrates through production SQL and validates against v2`() = runBlocking {
+        val path = context.getDatabasePath("room-migration-fixture").apply { delete() }
+        migrationHelper.createDatabase(1).use { fixture ->
+            fixture.prepare(
+                "INSERT INTO notes VALUES ('legacy','TEXT','preserved',0,1234,1,2,NULL)",
+            ).use { it.step() }
+            fixture.prepare(
+                "INSERT INTO checklist_items VALUES ('child','legacy','child text',0,0,NULL,1,2,NULL)",
+            ).use { it.step() }
         }
-        val migrated = Room.databaseBuilder(context, NotesDatabase::class.java, path.name)
-            .addMigrations(MIGRATION_1_2).allowMainThreadQueries().build()
+        // The driver-backed helper loads the exported v1/v2 JSON and runs migration validation.
+        // Its JUnit rule owns and closes the validated connection after this test.
+        migrationHelper.runMigrationsAndValidate(2, listOf(MIGRATION_1_2))
+        val migrated = Room.databaseBuilder(context, NotesDatabase::class.java, path.path)
+            .addMigrations(MIGRATION_1_2)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .build()
         try {
             assertEquals("preserved", migrated.notesDao().getNoteEntity("legacy")!!.body)
             assertEquals("child text", migrated.notesDao().getItems("legacy").single().text)
             assertEquals(2, migrated.notesDao().reminderOperations().size)
             assertEquals(2, migrated.notesDao().reminderOperations().map { it.requestCode }.toSet().size)
+            assertEquals(1L, migrated.notesDao().getNoteEntity("legacy")!!.revision)
         } finally {
             migrated.close()
             path.delete()

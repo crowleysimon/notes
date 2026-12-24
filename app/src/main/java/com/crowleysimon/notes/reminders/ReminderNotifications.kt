@@ -30,23 +30,27 @@ class ReminderNotifications @Inject constructor(
         if (context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL_ID) == null) {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_ID, context.getString(R.string.notification_channel_reminders),
+                    CHANNEL_ID,
+                    context.getString(R.string.notification_channel_reminders),
                     NotificationManager.IMPORTANCE_HIGH,
                 ),
             )
         }
     }
 
-    fun canPost(): Boolean = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED && manager.areNotificationsEnabled()
+    fun canPost(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED && manager.areNotificationsEnabled()
 
-    suspend fun show(noteId: String, itemId: String?, text: String, noteTitle:String) {
+    suspend fun show(noteId: String, itemId: String?, dueAt: Long, text: String, noteTitle: String) {
         if (!canPost()) return
         val target = ReminderTarget(noteId, itemId, "", "")
         if (repository.reminderOperation(target) == null) repository.cancelReminder(target)
         val operation = requireNotNull(repository.reminderOperation(target))
         ensureChannel()
         val contentIntent = PendingIntent.getActivity(
-            context, operation.requestCode,
+            context,
+            operation.requestCode,
             Intent(context, MainActivity::class.java)
                 .setData(Uri.Builder().scheme("notes-open").authority("note").appendPath(noteId).build())
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -55,11 +59,21 @@ class ReminderNotifications @Inject constructor(
         )
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(noteTitle).setContentText(text)
+            .setContentTitle(noteTitle)
+            .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(contentIntent).setAutoCancel(true)
-            .addAction(0, context.getString(R.string.notification_snooze), action(operation.requestCode, noteId, itemId, ReminderReceiver.ACTION_SNOOZE))
-            .addAction(0, context.getString(R.string.notification_mark_done), action(operation.requestCode, noteId, itemId, ReminderReceiver.ACTION_MARK_DONE))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .addAction(
+                0,
+                context.getString(R.string.notification_snooze),
+                action(operation.requestCode, noteId, itemId, dueAt, ReminderReceiver.ACTION_SNOOZE),
+            )
+            .addAction(
+                0,
+                context.getString(R.string.notification_mark_done),
+                action(operation.requestCode, noteId, itemId, dueAt, ReminderReceiver.ACTION_MARK_DONE),
+            )
         try {
             manager.notify(operation.notificationId, builder.build())
         } catch (_: SecurityException) {
@@ -83,22 +97,41 @@ class ReminderNotifications @Inject constructor(
             .putExtra(ReminderReceiver.EXTRA_NOTE_ID, noteId)
             .putExtra(ReminderReceiver.EXTRA_ITEM_ID, itemId)
         PendingIntent.getBroadcast(
-            context, request, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            context,
+            request,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
         )?.let {
             (context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).cancel(it)
             it.cancel()
         }
     }
 
-    private fun action(request: Int, noteId: String, itemId: String?, action: String): PendingIntent =
-        PendingIntent.getBroadcast(
-            context, request,
-            Intent(context, ReminderReceiver::class.java).setAction(action)
-                .setData(Uri.Builder().scheme("notes-action").authority(action).appendPath(noteId).appendPath(itemId ?: "note").build())
-                .putExtra(ReminderReceiver.EXTRA_NOTE_ID, noteId)
-                .putExtra(ReminderReceiver.EXTRA_ITEM_ID, itemId),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+    private fun action(
+        request: Int,
+        noteId: String,
+        itemId: String?,
+        dueAt: Long,
+        action: String,
+    ): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        request,
+        Intent(context, ReminderReceiver::class.java).setAction(action)
+            .setData(actionUri(action, noteId, itemId, dueAt))
+            .putExtra(ReminderReceiver.EXTRA_NOTE_ID, noteId)
+            .putExtra(ReminderReceiver.EXTRA_ITEM_ID, itemId)
+            .putExtra(ReminderReceiver.EXTRA_REMINDER_AT, dueAt),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
-    companion object { const val CHANNEL_ID = "reminders" }
+    companion object {
+        const val CHANNEL_ID = "reminders"
+
+        internal fun actionUri(action: String, noteId: String, itemId: String?, dueAt: Long): Uri =
+            Uri.Builder().scheme("notes-action").authority(action)
+                .appendPath(noteId)
+                .appendPath(itemId ?: "note")
+                .appendQueryParameter("reminderAt", dueAt.toString())
+                .build()
+    }
 }

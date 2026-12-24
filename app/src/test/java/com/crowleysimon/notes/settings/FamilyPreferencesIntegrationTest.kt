@@ -97,7 +97,7 @@ class FamilyPreferencesIntegrationTest {
             exportSerializer = ExportSerializer(NotesRepository(database.notesDao(), clock), clock),
             clock = clock,
             settings = store,
-            safeDocumentWriter = SafeDocumentWriter(context),
+            safeDocumentWriter = SafeDocumentWriter(),
         )
         try {
             // Follows family provider when no local override is saved.

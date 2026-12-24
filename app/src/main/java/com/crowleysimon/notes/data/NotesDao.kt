@@ -51,8 +51,11 @@ interface NotesDao {
     @Transaction
     open suspend fun reminderTarget(noteId: String, itemId: String?, expectedAt: Long?): ReminderTarget? {
         val note = getNoteEntity(noteId) ?: return null
-        if (note.deletedAt != null || (expectedAt != null && note.reminderAt != expectedAt)) return null
-        if (itemId == null) return ReminderTarget(noteId, null, note.body, note.body)
+        if (note.deletedAt != null) return null
+        if (itemId == null) {
+            if (expectedAt != null && note.reminderAt != expectedAt) return null
+            return ReminderTarget(noteId, null, note.body, note.body)
+        }
         val item = getItem(itemId) ?: return null
         if (item.noteId != noteId || (expectedAt != null && item.reminderAt != expectedAt)) return null
         return ReminderTarget(noteId, itemId, item.text, note.body)
@@ -65,10 +68,20 @@ interface NotesDao {
     }
 
     @Transaction
-    suspend fun consumeReminder(noteId: String, itemId: String?, markDone: Boolean, at: Long): ReminderTarget? {
+    suspend fun consumeReminder(
+        noteId: String,
+        itemId: String?,
+        expectedAt: Long,
+        markDone: Boolean,
+        at: Long,
+    ): ReminderTarget? {
         val note = getNoteEntity(noteId) ?: return null
-        val item = itemId?.let { id -> getItem(id)?.takeIf { it.noteId == noteId } }
+        if (note.deletedAt != null) return null
+        val item = itemId?.let { id -> getItem(id)?.takeIf { it.noteId == noteId && it.deletedAt == null } }
         if (itemId != null && item == null) return null
+        // Note reminders are deliberately not mirrored into checklist items.
+        val currentAt = item?.reminderAt ?: note.reminderAt
+        if (currentAt != expectedAt) return null
         val target = ReminderTarget(
             noteId, itemId, item?.text ?: note.body.ifBlank { "Note" }, note.body.ifBlank { "Checklist" },
         )
@@ -250,8 +263,14 @@ interface NotesDao {
     suspend fun findOperationForDiagnostic(operationId: String): WriteOperationEntity?
 
     @Transaction
-    open suspend fun snoozeReminder(noteId: String, itemId: String?, at: Long, now: Long): ReminderTarget? {
-        val target = reminderTarget(noteId, itemId, null) ?: return null
+    open suspend fun snoozeReminder(
+        noteId: String,
+        itemId: String?,
+        expectedAt: Long,
+        at: Long,
+        now: Long,
+    ): ReminderTarget? {
+        val target = reminderTarget(noteId, itemId, expectedAt) ?: return null
         if (itemId == null) setNoteReminder(noteId, at, now) else setItemReminder(itemId, at, now)
         return target
     }

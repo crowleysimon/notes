@@ -200,11 +200,11 @@ class ReminderAlarmFlowTest {
     /**
      * The end-to-end path a user relies on: a reminder in the database becomes a real
      * alarm with the right type, trigger time and intent, and firing it posts a real
-     * notification whose title and text are the note's while clearing the stored
-     * reminder so it cannot fire twice.
+     * notification whose title and text are the note's. That visible notification keeps
+     * the delivered due time so its guarded Snooze/Mark-done actions can resolve it.
      */
     @Test
-    fun an_armed_alarm_fires_into_a_real_notification_and_clears_the_reminder() {
+    fun an_armed_alarm_fires_into_a_real_notification_with_exact_token_actions() {
         val id = seedNote("Call the dentist")
         val at = System.currentTimeMillis() + 3_600_000
         runBlocking { repository.setNoteReminder(id, at) }
@@ -235,8 +235,9 @@ class ReminderAlarmFlowTest {
         assertEquals("Call the dentist", titleOf(notification))
         assertEquals("Call the dentist", textOf(notification))
         assertEquals("Snooze and Mark done are the actions offered", 2, notification.actions.size)
-        assertNull(
-            "a fired reminder must not stay stored, or it would fire again",
+        assertEquals(
+            "a visible notification retains its exact token until Snooze or Mark done",
+            at,
             reminderOf(id),
         )
     }
@@ -570,11 +571,11 @@ class ReminderAlarmFlowTest {
 
     /**
      * Firing an *item* reminder titles the notification with the checklist's title and
-     * the text with the item, clears only the item's stored reminder, and leaves the
-     * note's own reminder armed — the two are independent.
+     * the text with the item. Its visible actions retain the item's exact due-time token,
+     * while the note's own reminder stays untouched — the two are independent.
      */
     @Test
-    fun firing_an_item_reminder_clears_the_item_and_keeps_the_note() {
+    fun firing_an_item_reminder_keeps_exact_actions_and_keeps_the_note() {
         val noteId = seedNote("Shopping")
         val itemId = runBlocking { repository.appendItems(noteId, listOf("Blue disposable masks"))[0] }
         val noteAt = System.currentTimeMillis() + 3_600_000
@@ -596,8 +597,9 @@ class ReminderAlarmFlowTest {
         val notification = posted().single()
         assertEquals("Shopping", titleOf(notification))
         assertEquals("Blue disposable masks", textOf(notification))
-        assertNull(
-            "the item's reminder must be cleared",
+        assertEquals(
+            "visible item actions retain the exact delivered due-time token",
+            itemAt,
             itemReminderOf(noteId, itemId),
         )
         assertEquals(

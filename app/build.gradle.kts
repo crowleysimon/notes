@@ -57,6 +57,12 @@ android {
             }
         }
     }
+    sourceSets {
+        getByName("androidTest").assets.srcDir("schemas")
+        // Robolectric uses the Android variant's instrumentation and merged assets.
+        // Keep the real exported schema fixtures in debug/test only, out of release.
+        getByName("debug").assets.srcDir("schemas")
+    }
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -108,6 +114,11 @@ android {
         unitTests {
             isIncludeAndroidResources = true
         }
+    }
+    defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["migration_test_helper_classname"] =
+            "com.crowleysimon.notes.ArchitecturePersistenceTest"
     }
 }
 

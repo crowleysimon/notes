@@ -92,7 +92,7 @@ class EditViewModelTest {
     fun `saving a blank body on a note with a reminder cancels its alarm and notification`() = runTest {
         val id = repository.createTextNote("Call Mum")
         repository.setNoteReminder(id, clock.millis() + 60_000)
-        notifications.show(id, null, "Call Mum", "Call Mum")
+        notifications.show(id, null, clock.millis() + 60_000, "Call Mum", "Call Mum")
         val saved = CompletableDeferred<Unit>()
 
         viewModel.save(id, "") { saved.complete(Unit) }

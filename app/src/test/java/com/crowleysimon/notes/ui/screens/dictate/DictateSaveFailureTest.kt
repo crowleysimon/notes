@@ -114,8 +114,8 @@ class DictateSaveFailureTest {
         composeRule.waitForIdle()
     }
 
-    private fun stopAndSave() {
-        composeRule.runOnIdle { viewModel.stopAndSave(null) }
+    private fun stopAndSave(appendToNoteId: String? = null) {
+        composeRule.runOnIdle { viewModel.stopAndSave(appendToNoteId) }
         composeRule.waitForIdle()
     }
 
@@ -138,7 +138,7 @@ class DictateSaveFailureTest {
     }
 
     @Test
-    fun `a hung save leaves Saving after the watchdog and Back closes`() {
+    fun `a hung save leaves Saving after the watchdog and Back waits for reconciliation`() {
         dao.writes = WriteBehaviour.Hang
         setScreen()
         speak("Hung note")
@@ -158,12 +158,11 @@ class DictateSaveFailureTest {
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
         composeRule.onNodeWithText("Discard").assertIsDisplayed()
 
-        // Back may leave an unsettled write, but it must not claim that the
-        // in-flight transaction was discarded or permit a duplicate Retry.
+        // Back may not hide an unsettled write that can still commit.
         pressBack()
 
-        assertEquals(1, backPresses)
-        assertTrue("an unsettled write stays reconciling after navigation", (viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
+        assertEquals(0, backPresses)
+        assertTrue("an unsettled write stays reconciling", (viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
     }
 
     @Test
@@ -229,8 +228,9 @@ class DictateSaveFailureTest {
 
         pressBack()
 
+        // Back is navigation, not an implicit approval to erase a failed draft.
         assertEquals(1, backPresses)
-        assertTrue(viewModel.mode.value is CaptureMode.Listening)
+        assertTrue(viewModel.mode.value is CaptureMode.SaveFailed)
     }
 
     @Test
@@ -278,7 +278,7 @@ class DictateSaveFailureTest {
     }
 
     @Test
-    fun `a hung typed note fallback leaves Saving after the watchdog and Back closes`() {
+    fun `a hung typed note fallback leaves Saving after the watchdog and Back waits for reconciliation`() {
         dao.writes = WriteBehaviour.Hang
         setScreen()
         composeRule.runOnIdle { viewModel.createTypedNote { } }
@@ -292,8 +292,8 @@ class DictateSaveFailureTest {
 
         assertTrue(viewModel.mode.value is CaptureMode.SaveFailed)
         pressBack()
-        assertEquals(1, backPresses)
-        assertTrue("an unsettled write stays reconciling after navigation", (viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
+        assertEquals(0, backPresses)
+        assertTrue("an unsettled write stays reconciling", (viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
     }
 
     @Test
@@ -318,6 +318,101 @@ class DictateSaveFailureTest {
         assertEquals(1, repositoryNotesCount())
     }
 
+    @Test
+    fun `Discard waits for a late committed append and keeps Saved reachable`() {
+        val note = runBlocking { repository.createTextNote("Commit before discard") }
+        val gate = CompletableDeferred<Unit>()
+        dao.appendGate = gate
+        setScreen()
+        speak("unduplicated utterance")
+        stopAndSave(note)
+        awaitSaveFailed()
+        assertTrue((viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
+
+        composeRule.onNodeWithText("Discard").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, backPresses)
+        // Retry must remain single-flight while the uncertain append is unresolved.
+        viewModel.retrySave()
+        assertTrue(repositoryNotesCount() == 1)
+        gate.complete(Unit)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            viewModel.mode.value is CaptureMode.Saved
+        }
+        assertEquals(0, backPresses)
+        assertTrue(viewModel.mode.value is CaptureMode.Saved)
+        assertEquals(1, repositoryItemCount(note))
+        viewModel.retrySave()
+        assertEquals(1, repositoryItemCount(note))
+    }
+
+    @Test
+    fun `Discard navigates only after a late append definitely fails`() {
+        val note = runBlocking { repository.createTextNote("Fail before discard") }
+        val gate = CompletableDeferred<Unit>()
+        dao.appendGate = gate
+        dao.writes = WriteBehaviour.ThrowOnce
+        setScreen()
+        speak("not committed")
+        stopAndSave(note)
+        awaitSaveFailed()
+        composeRule.onNodeWithText("Discard").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, backPresses)
+        gate.complete(Unit)
+        composeRule.waitUntil(timeoutMillis = 5_000) { backPresses == 1 }
+        assertTrue(viewModel.mode.value is CaptureMode.Listening)
+        assertEquals(0, repositoryItemCount(note))
+    }
+
+    @Test
+    fun `Back waits for a late committed create and keeps Saved reachable`() {
+        val gate = CompletableDeferred<Unit>()
+        dao.createGate = gate
+        setScreen()
+        speak("Commit before Back")
+        stopAndSave()
+        awaitSaveFailed()
+
+        pressBack()
+        assertEquals(0, backPresses)
+        gate.complete(Unit)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            viewModel.mode.value is CaptureMode.Saved
+        }
+
+        assertEquals(0, backPresses)
+        assertEquals(1, repositoryNotesCount())
+        viewModel.retrySave()
+        assertEquals(1, repositoryNotesCount())
+    }
+
+    @Test
+    fun `Back navigates after a late definite failure and retains the draft`() {
+        val gate = CompletableDeferred<Unit>()
+        dao.createGate = gate
+        dao.writes = WriteBehaviour.ThrowOnce
+        setScreen()
+        speak("Draft retained after Back")
+        stopAndSave()
+        awaitSaveFailed()
+
+        pressBack()
+        assertEquals(0, backPresses)
+        gate.complete(Unit)
+        composeRule.waitUntil(timeoutMillis = 5_000) { backPresses == 1 }
+
+        val failed = viewModel.mode.value as CaptureMode.SaveFailed
+        assertEquals("Draft retained after Back", failed.text)
+        assertFalse(failed.reconciling)
+        assertEquals(0, repositoryNotesCount())
+    }
+
+    private fun repositoryItemCount(noteId: String): Int =
+        runBlocking { repository.getNote(noteId)!!.activeItems.size }
+
     private fun repositoryNotesCount(): Int = runBlocking { repository.observeNotes().first().size }
 
     private enum class WriteBehaviour { Delegate, Hang, ThrowOnce }
@@ -331,6 +426,20 @@ class DictateSaveFailureTest {
     ) : NotesDao by delegate {
         var writes = WriteBehaviour.Delegate
         var createGate: CompletableDeferred<Unit>? = null
+        var appendGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun addChecklistItems(noteId: String, texts: List<String>, updatedAt: Long, operationId: String): List<String> {
+            appendGate?.await()
+            when (writes) {
+                WriteBehaviour.Delegate -> return delegate.addChecklistItems(noteId, texts, updatedAt, operationId)
+                WriteBehaviour.Hang -> awaitCancellation()
+                WriteBehaviour.ThrowOnce -> {
+                    writes = WriteBehaviour.Delegate
+                    throw IllegalStateException("simulated append failure")
+                }
+            }
+            return emptyList()
+        }
 
         override suspend fun createTextNote(
             id: String,

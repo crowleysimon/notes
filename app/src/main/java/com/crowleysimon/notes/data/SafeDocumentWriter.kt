@@ -1,94 +1,73 @@
 package com.crowleysimon.notes.data
 
 import android.content.ContentResolver
-import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import javax.inject.Inject
 
-/** Never deletes a user-selected document. Generic SAF destinations retain a bounded rollback image. */
-class SafeDocumentWriter @Inject constructor(
-    @dagger.hilt.android.qualifiers.ApplicationContext private val context: Context,
-) {
-    fun replace(resolver: ContentResolver, uri: Uri, bytes: ByteArray) {
-        if (uri.scheme == ContentResolver.SCHEME_FILE) {
-            replaceFileAtomically(File(requireNotNull(uri.path)), bytes)
-        } else {
-            replaceStream(resolver, uri, bytes)
-        }
-    }
-
-    private fun replaceStream(resolver: ContentResolver, uri: Uri, bytes: ByteArray) {
-        writeWithRollback(
-            bytes = bytes,
-            readPrevious = {
-                try {
-                    resolver.openInputStream(uri)?.use { stream ->
-                        val previous = readBounded(stream, MAX_ROLLBACK_BYTES + 1L)
-                        if (previous.size > MAX_ROLLBACK_BYTES) throw IOException("Existing export is too large to protect")
-                        previous
-                    }
-                } catch (_: FileNotFoundException) {
-                    null
-                }
-            },
-            write = { next ->
-                resolver.openOutputStream(uri, "rwt")?.use { output -> output.write(next) }
-                    ?: throw IOException("Could not open the selected document")
+/** Writes only a new document or the final stage of a same-directory regular-file replacement. */
+class SafeDocumentWriter @javax.inject.Inject constructor() {
+    /**
+     * A containing tree URI is never an output file. The Documents Provider creation API returns
+     * a new URI with read/write access; only this returned, not-yet-existing document can be
+     * removed after a failed write. SAF gives no atomic stream-replacement guarantee. Callers
+     * must retain the last completed backup separately; success is reported only after close.
+     */
+    fun createInDirectory(
+        resolver: ContentResolver,
+        directory: Uri,
+        mimeType: String,
+        name: String,
+        bytes: ByteArray,
+    ): Uri {
+        check(DocumentsContract.isTreeUri(directory)) { "A storage directory is required" }
+        val selectedTree = DocumentsContract.getTreeDocumentId(directory)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(directory, selectedTree)
+        val output = DocumentsContract.createDocument(resolver, parent, mimeType, name)
+            ?: throw FileNotFoundException(
+                "Could not create a new export document. Previous files were not changed.",
+            )
+        return try {
+            (resolver.openOutputStream(output)
+                ?: throw FileNotFoundException("The newly created export cannot be opened")).use { stream ->
+                stream.write(bytes)
+                stream.flush()
             }
-        )
-    }
-
-    private companion object { const val MAX_ROLLBACK_BYTES = 16L * 1024L * 1024L }
-}
-
-internal fun replaceFileAtomically(file: File, bytes: ByteArray) {
-    val parent = file.parentFile ?: throw IOException("No destination directory")
-    if (!parent.isDirectory) throw IOException("No destination directory")
-    val temporary = File.createTempFile(".${file.name}.", ".pending", parent)
-    try {
-        temporary.writeBytes(bytes)
-        Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-    } finally {
-        if (temporary.exists() && !temporary.delete()) {
-            // Only Notes' freshly created pending file, never the chosen destination.
-        }
-    }
-}
-
-private fun readBounded(input: InputStream, limit: Long): ByteArray {
-    val buffer = java.io.ByteArrayOutputStream()
-    val chunk = ByteArray(8192)
-    var total = 0L
-    while (true) {
-        val read = input.read(chunk)
-        if (read < 0) break
-        total += read
-        if (total > limit) throw IOException("Document exceeds rollback limit")
-        buffer.write(chunk, 0, read)
-    }
-    return buffer.toByteArray()
-}
-
-/** This routine is used by the Android stream path and is directly fault-injectable on the JVM. */
-internal fun writeWithRollback(bytes: ByteArray, readPrevious: () -> ByteArray?, write: (ByteArray) -> Unit) {
-    val previous = readPrevious()
-    if (previous != null && previous.size > 16L * 1024L * 1024L) throw IOException("Existing export is too large to protect")
-    try {
-        write(bytes)
-    } catch (error: Exception) {
-        if (previous != null) {
+            output
+        } catch (first: Throwable) {
             try {
-                write(previous)
-            } catch (rollback: Exception) {
-                error.addSuppressed(rollback)
+                // createDocument, not a caller-supplied output URI, is the ownership proof here.
+                if (!DocumentsContract.deleteDocument(resolver, output)) {
+                    first.addSuppressed(FileNotFoundException("Provider could not remove failed export"))
+                }
+            } catch (second: Throwable) {
+                first.addSuppressed(second)
             }
+            throw first
         }
-        throw error
+    }
+}
+
+internal fun replaceFileAtomically(target: java.io.File, bytes: ByteArray) {
+    val directory = target.absoluteFile.parentFile
+        ?: throw IOException("The export must have a containing directory")
+    check(directory.isDirectory) { "The export location is not a directory" }
+    val temporary = File.createTempFile(".${target.name}.", ".tmp", directory)
+    try {
+        FileOutputStream(temporary).use { it.write(bytes) }
+        try {
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            // Only this already-serialized same-directory temporary file is a fallback input.
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        if (temporary.exists()) check(temporary.delete()) { "Could not remove export temporary file" }
     }
 }

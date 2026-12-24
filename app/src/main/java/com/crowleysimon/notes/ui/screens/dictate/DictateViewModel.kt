@@ -61,6 +61,8 @@ class DictateViewModel @Inject constructor(
     private data class BoundedWrite<T>(val value: T?, val pending: Boolean)
 
     private val _mode = MutableStateFlow<CaptureMode>(CaptureMode.Listening)
+    private var pendingDiscard: (() -> Unit)? = null
+    private var pendingBack: (() -> Unit)? = null
     val mode: StateFlow<CaptureMode> = _mode.asStateFlow()
 
     private val _permissionDenied = MutableStateFlow(false)
@@ -115,7 +117,7 @@ class DictateViewModel @Inject constructor(
 
     fun retrySave() {
         val failed = _mode.value as? CaptureMode.SaveFailed ?: return
-        if (failed.reconciling) return
+        if (failed.reconciling || pendingDiscard != null) return
         if (!_mode.compareAndSet(failed, CaptureMode.Saving)) return
         viewModelScope.launch {
             try {
@@ -132,17 +134,35 @@ class DictateViewModel @Inject constructor(
         }
     }
 
-    fun discardSave() {
+    fun discardSave(onDiscarded: () -> Unit = {}) {
         val failed = _mode.value as? CaptureMode.SaveFailed ?: return
-        if (failed.reconciling) return
-        // The token belongs to this attempt, including failures that happened before
-        // SaveFailed was constructed. Never leave it for an unrelated future note.
+        if (pendingDiscard != null || pendingBack != null) return
+        if (failed.reconciling) {
+            // Navigation cannot report a discard while a transactional write can still commit.
+            // Keep the operation and its SavedState token until its result is known.
+            pendingDiscard = onDiscarded
+            return
+        }
         savedState.remove<String>(PENDING_OPERATION_KEY)
         voice.cancel()
         _mode.value = CaptureMode.Listening
+        onDiscarded()
     }
 
-    private suspend fun <T> runBoundedWrite(
+    fun backFromFailed(onBack: () -> Unit) {
+        val failed = _mode.value as? CaptureMode.SaveFailed ?: return onBack()
+        if (pendingDiscard != null || pendingBack != null) return
+        if (failed.reconciling) {
+            // Back must not hide a commit either. Unlike Discard, a definite failure retains
+            // the failed draft and only performs the requested navigation.
+            pendingBack = onBack
+        } else {
+            onBack()
+        }
+    }
+
+    private suspend fun <T : Any> runBoundedWrite(
+        token: String,
         block: suspend () -> T,
         onCompleted: (T) -> Unit,
     ): BoundedWrite<T> {
@@ -150,7 +170,10 @@ class DictateViewModel @Inject constructor(
         val completed = withContext(Dispatchers.Default) {
             withTimeoutOrNull(SAVE_TIMEOUT_MILLIS) { write.await() }
         }
-        val pending = completed == null && !write.isCompleted
+        // A timeout and the write can complete at the same boundary. Reading an already
+        // completed deferred distinguishes that commit from a genuinely unresolved write.
+        if (completed == null && write.isCompleted) return BoundedWrite(write.await(), pending = false)
+        val pending = completed == null
         if (pending) {
             // Do not offer Retry until the original operation has committed or failed. Cancellation is
             // not evidence that a transactional write rolled back; the persisted token closes that gap.
@@ -158,13 +181,9 @@ class DictateViewModel @Inject constructor(
                 try {
                     onCompleted(write.await())
                 } catch (_: CancellationException) {
-                    (_mode.value as? CaptureMode.SaveFailed)?.let {
-                        _mode.compareAndSet(it, it.copy(reconciling = false))
-                    }
+                    finishPendingFailure(token)
                 } catch (_: Exception) {
-                    (_mode.value as? CaptureMode.SaveFailed)?.let {
-                        _mode.compareAndSet(it, it.copy(reconciling = false))
-                    }
+                    finishPendingFailure(token)
                 }
             }
         }
@@ -174,10 +193,40 @@ class DictateViewModel @Inject constructor(
     private fun beginOperation(): String = savedState[PENDING_OPERATION_KEY]
         ?: UUID.randomUUID().toString().also { savedState[PENDING_OPERATION_KEY] = it }
 
-    private fun finishOperation(operationId: String): Boolean {
-        if (savedState.get<String>(PENDING_OPERATION_KEY) == operationId) {
-            savedState.remove<String>(PENDING_OPERATION_KEY)
+    private fun showSaved(operationId: String, saved: CaptureMode.Saved): Boolean {
+        val state = _mode.value
+        if (state !is CaptureMode.Saving && state !is CaptureMode.SaveFailed) return false
+        if (!finishOperation(operationId)) return false
+        // A late confirmed write is always terminal, including after requested Discard. The
+        // user must see Saved with Undo/Edit/Done rather than navigate away from hidden data.
+        pendingDiscard = null
+        pendingBack = null
+        _mode.value = saved
+        return true
+    }
+
+    private fun finishPendingFailure(operationId: String) {
+        if (!finishOperation(operationId)) return
+        val onDiscarded = pendingDiscard
+        val onBack = pendingBack
+        pendingDiscard = null
+        pendingBack = null
+        if (onDiscarded != null) {
+            voice.cancel()
+            _mode.value = CaptureMode.Listening
+            onDiscarded()
+            return
         }
+        (_mode.value as? CaptureMode.SaveFailed)?.let {
+            _mode.value = it.copy(reconciling = false)
+        }
+        // Back is not Discard: a definite failure still leaves the retryable draft intact.
+        onBack?.invoke()
+    }
+
+    private fun finishOperation(operationId: String): Boolean {
+        if (savedState.get<String>(PENDING_OPERATION_KEY) != operationId) return false
+        savedState.remove<String>(PENDING_OPERATION_KEY)
         val state = _mode.value
         return state is CaptureMode.Saving ||
             (state is CaptureMode.SaveFailed && state.reconciling)
@@ -185,7 +234,7 @@ class DictateViewModel @Inject constructor(
 
     private suspend fun save(appendToNoteId: String?, text: String, utterances: List<String>, operationId: String? = null) {
         val token = operationId ?: beginOperation()
-        val outcome = runBoundedWrite(
+        val outcome = runBoundedWrite(token,
             block = {
                 if (appendToNoteId != null) {
                     CaptureMode.Saved(
@@ -196,7 +245,7 @@ class DictateViewModel @Inject constructor(
                     CaptureMode.Saved(repository.createTextNote(text, token), emptyList())
                 }
             },
-            onCompleted = { if (finishOperation(token)) _mode.value = it },
+            onCompleted = { showSaved(token, it) },
         )
         val saved = outcome.value ?: CaptureMode.SaveFailed(
             appendToNoteId, text, utterances, operationId = token,
@@ -205,26 +254,24 @@ class DictateViewModel @Inject constructor(
         if (saved is CaptureMode.SaveFailed) {
             _mode.compareAndSet(CaptureMode.Saving, saved)
             if (!saved.reconciling) finishOperation(token)
-        } else if (saved is CaptureMode.Saved && finishOperation(token)) {
-            _mode.compareAndSet(CaptureMode.Saving, saved)
+        } else if (saved is CaptureMode.Saved) {
+            showSaved(token, saved)
         }
     }
 
     private suspend fun saveTypedNote(text: String, onCreated: (String) -> Unit, operationId: String? = null) {
         val token = operationId ?: beginOperation()
-        val outcome = runBoundedWrite(
+        val outcome = runBoundedWrite(token,
             block = { repository.createTextNote(text, token) },
             onCompleted = { id ->
-                if (finishOperation(token)) {
-                    _mode.value = CaptureMode.Saved(id, emptyList())
+                if (showSaved(token, CaptureMode.Saved(id, emptyList()))) {
                     onCreated(id)
                 }
             },
         )
         val noteId = outcome.value
         if (noteId != null) {
-            if (finishOperation(token)) {
-                _mode.value = CaptureMode.Saved(noteId, emptyList())
+            if (showSaved(token, CaptureMode.Saved(noteId, emptyList()))) {
                 onCreated(noteId)
             }
         } else {

@@ -54,30 +54,35 @@ class SettingsViewModel @Inject constructor(
     fun suggestedFileName(extension: String): String =
         "notes-backup-${clock.instant().atZone(clock.zone).toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE)}.$extension"
 
-    fun exportJson(resolver: ContentResolver, uri: Uri, onResult: (Boolean) -> Unit) {
-        export(resolver, uri, onResult) { exportSerializer.toJson() }
+    fun exportJson(resolver: ContentResolver, directory: Uri, onResult: (Boolean) -> Unit) {
+        export(resolver, directory, "application/json", suggestedFileName("json"), onResult) {
+            exportSerializer.toJson()
+        }
     }
 
-    fun exportMarkdown(resolver: ContentResolver, uri: Uri, onResult: (Boolean) -> Unit) {
-        export(resolver, uri, onResult) { exportSerializer.toMarkdown() }
+    fun exportMarkdown(resolver: ContentResolver, directory: Uri, onResult: (Boolean) -> Unit) {
+        export(resolver, directory, "text/markdown", suggestedFileName("md"), onResult) {
+            exportSerializer.toMarkdown()
+        }
     }
 
     private fun export(
         resolver: ContentResolver,
-        uri: Uri,
+        directory: Uri,
+        mimeType: String,
+        displayName: String,
         onResult: (Boolean) -> Unit,
         content: suspend () -> String,
     ) {
         viewModelScope.launch {
             val success = withContext(Dispatchers.IO) {
                 runCatching {
-                    // Serialization is a read-only operation and MUST precede opening the destination.
+                    // Serialization must finish before the provider creates any output.
                     val serialized = content().toByteArray(Charsets.UTF_8)
-                    safeDocumentWriter.replace(resolver, uri, serialized)
+                    safeDocumentWriter.createInDirectory(resolver, directory, mimeType, displayName, serialized)
                     true
                 }.getOrDefault(false)
             }
-            // Never delete a user-selected URI: it may be the last good backup or an unrelated existing document.
             onResult(success)
         }
     }

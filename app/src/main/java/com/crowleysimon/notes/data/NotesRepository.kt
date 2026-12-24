@@ -80,8 +80,8 @@ class NotesRepository(
         dao.updateText(noteId, body, clock.millis())
     }
 
-    suspend fun snoozeReminder(noteId: String, itemId: String?, at: Long): ReminderTarget? {
-        return dao.snoozeReminder(noteId, itemId, at, clock.millis()).also { refreshStatusSnapshot() }
+    suspend fun snoozeReminder(noteId: String, itemId: String?, expectedAt: Long, at: Long): ReminderTarget? {
+        return dao.snoozeReminder(noteId, itemId, expectedAt, at, clock.millis()).also { refreshStatusSnapshot() }
     }
 
     /** Legacy host/test lookup, never used to deliver an alarm or action. */
@@ -215,8 +215,12 @@ class NotesRepository(
 
     fun observeReminderError() = dao.observeReminderError()
 
-    suspend fun consumeReminder(noteId: String, itemId: String?, markDone: Boolean): ReminderTarget? =
-        dao.consumeReminder(noteId, itemId, markDone, clock.millis())
+    suspend fun consumeReminder(
+        noteId: String,
+        itemId: String?,
+        expectedAt: Long,
+        markDone: Boolean,
+    ): ReminderTarget? = dao.consumeReminder(noteId, itemId, expectedAt, markDone, clock.millis())
 
     /** A delivered broadcast is valid only for the exact currently persisted due instant. */
     suspend fun isReminderCurrent(noteId: String, itemId: String?, expectedAt: Long): Boolean =

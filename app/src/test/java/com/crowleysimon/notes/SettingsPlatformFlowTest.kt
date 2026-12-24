@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.crowleysimon.notes.data.InMemoryDocumentsProvider
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.testing.dispatchKey
@@ -257,23 +258,15 @@ class SettingsPlatformFlowTest {
      * today's date and the right MIME type, or the user gets `Untitled` files.
      */
     @Test
-    fun the_json_export_row_opens_the_document_picker_with_a_backup_file_name() {
+    fun the_json_export_row_opens_the_document_picker_for_a_new_backup() {
         openSettings()
         focusRow(4)
         await("Export JSON")
 
         centre()
 
-        val intent = awaitStarted(Intent.ACTION_CREATE_DOCUMENT)
-        assertEquals("application/json", intent.type)
-        val today = java.time.LocalDate.now(
-            java.time.ZoneId.systemDefault(),
-        ).format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
-        assertEquals(
-            "the picker must suggest the app's backup name",
-            "notes-backup-$today.json",
-            intent.getStringExtra(Intent.EXTRA_TITLE),
-        )
+        val intent = awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        assertNull("A directory tree, not a filename, is selected before creation", intent.data)
     }
 
     /** The same row with Markdown: a different MIME type and extension. */
@@ -285,12 +278,8 @@ class SettingsPlatformFlowTest {
 
         centre()
 
-        val intent = awaitStarted(Intent.ACTION_CREATE_DOCUMENT)
-        assertEquals("text/markdown", intent.type)
-        assertTrue(
-            "the picker must suggest a .md name, was '${intent.getStringExtra(Intent.EXTRA_TITLE)}'",
-            intent.getStringExtra(Intent.EXTRA_TITLE)?.endsWith(".md") == true,
-        )
+        val intent = awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        assertTrue("the picker must be an explicit open-document-tree request", intent.action == Intent.ACTION_OPEN_DOCUMENT_TREE)
     }
 
     /**
@@ -300,30 +289,57 @@ class SettingsPlatformFlowTest {
      * export that never writes anything at all.
      */
     @Test
-    fun a_completed_export_writes_the_file() {
+    fun a_completed_export_creates_a_new_file_and_never_changes_an_existing_selection() {
         openSettings()
         focusRow(4)
-        val uri = Uri.parse("content://test/notes.json")
-        val written = StringBuilder()
-        shadowOf(composeRule.activity.contentResolver).apply {
-            // The document picker has already created an empty target before returning its URI.
-            registerInputStream(uri, java.io.ByteArrayInputStream(ByteArray(0)))
-            registerOutputStream(uri, appendingTo(written))
-        }
+        val uri = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/tree/folder")
+        val oldDocument = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/document/last-good")
+        val provider = InMemoryDocumentsProvider.register(composeRule.activity.contentResolver)
+        provider.documents[oldDocument] = "last good".toByteArray()
+        shadowOf(composeRule.activity.contentResolver).registerOutputStream(
+            provider.documentUri(uri),
+            provider.output(provider.documentUri(uri)),
+        )
 
         centre()
         shadowOf(composeRule.activity).receiveResult(
-            awaitStarted(Intent.ACTION_CREATE_DOCUMENT),
+            awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
             Activity.RESULT_OK,
             Intent().setData(uri),
         )
 
         await("JSON exported")
-        assertTrue("the export must write the file, not just say so", written.isNotEmpty())
-        assertTrue(
-            "and it must be the app's own JSON",
-            written.toString().contains("\"version\": 1"),
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            provider.created.singleOrNull()?.let {
+                provider.documents[it.uri]?.decodeToString()?.contains("\"version\": 1") == true
+            } == true
+        }
+        assertEquals("last good", provider.documents[oldDocument]!!.decodeToString())
+        assertTrue(provider.deletions.isEmpty())
+    }
+
+    @Test
+    fun `a denied SAF selection never opens or changes the selected document`() {
+        openSettings()
+        focusRow(4)
+        val uri = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/tree/folder")
+        val provider = InMemoryDocumentsProvider.register(composeRule.activity.contentResolver)
+        val oldDocument = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/document/last-good")
+        provider.documents[oldDocument] = "last good".toByteArray()
+        provider.creationFailure = SecurityException("Persisted tree grant was not present")
+
+        centre()
+        shadowOf(composeRule.activity).receiveResult(
+            awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
+            Activity.RESULT_OK,
+            Intent().setData(uri),
         )
+
+        await("Export failed")
+        assertEquals("last good", provider.documents[oldDocument]!!.decodeToString())
+        assertTrue(provider.created.isEmpty())
+        assertTrue(provider.opens.isEmpty())
+        assertTrue(provider.deletions.isEmpty())
     }
 
     /**
@@ -350,7 +366,7 @@ class SettingsPlatformFlowTest {
 
         centre()
         shadowOf(composeRule.activity).receiveResult(
-            awaitStarted(Intent.ACTION_CREATE_DOCUMENT),
+            awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
             Activity.RESULT_CANCELED,
             Intent().setData(uri),
         )

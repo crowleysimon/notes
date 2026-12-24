@@ -10,60 +10,70 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class ReminderReceiver : BroadcastReceiver() {
     @Inject lateinit var repository: NotesRepository
     @Inject lateinit var notifications: ReminderNotifications
-    @Inject lateinit var actionHandler: ReminderActionHandler
     @Inject @ApplicationContext lateinit var appContext: Context
+    @Inject lateinit var actionHandler: ReminderActionHandler
 
     override fun onReceive(context: Context, intent: Intent) {
-        val noteId = intent.getStringExtra(EXTRA_NOTE_ID) ?: return
-        val itemId = intent.getStringExtra(EXTRA_ITEM_ID)
-        val expectedAt = intent.getLongExtra(EXTRA_REMINDER_AT, NO_REMINDER_AT).takeUnless { it == NO_REMINDER_AT }
-        val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        // The immutable PendingIntent carries the exact target and token through AlarmManager.
+        // A canceled PendingIntent's data URI may be stripped before its last delivery.
+        val uri = intent.data
+        val noteId = intent.getStringExtra(EXTRA_NOTE_ID) ?: uri?.pathSegments?.firstOrNull() ?: return
+        val itemId = intent.getStringExtra(EXTRA_ITEM_ID) ?: uri?.pathSegments?.getOrNull(1)
+            ?.takeUnless { it == "note" || it == "none" }
+        val dueAt = intent.getLongExtra(EXTRA_REMINDER_AT, NO_REMINDER_AT).takeUnless { it == NO_REMINDER_AT }
+            ?: uri?.getQueryParameter("reminderAt")?.toLongOrNull()
+        val action = intent.action
+        val result = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                handle(intent.action, noteId, itemId, expectedAt)
+                handle(action, noteId, itemId, dueAt)
             } finally {
-                pendingResult.finish()
+                result.finish()
             }
         }
     }
 
-    /** expectedAt is mandatory for alarm delivery: action broadcasts do not arrive with a due time. */
-    suspend fun handle(action: String?, noteId: String, itemId: String?, expectedAt: Long? = null) {
-        if (action == ACTION_SNOOZE || action == ACTION_MARK_DONE) {
-            actionHandler.handle(action, noteId, itemId)
+    internal suspend fun handle(action: String?, noteId: String, itemId: String?, expectedAt: Long?) {
+        // Missing tokens cannot establish that this broadcast belongs to the current reminder.
+        val dueAt = expectedAt ?: return
+        if (!repository.isReminderCurrent(noteId, itemId, dueAt)) return
+        when (action) {
+            null -> deliver(noteId, itemId, dueAt)
+            ACTION_SNOOZE, ACTION_MARK_DONE -> actionHandler.handle(action, noteId, itemId, dueAt)
+        }
+    }
+
+    private suspend fun deliver(noteId: String, itemId: String?, dueAt: Long) {
+        val details = actionHandler.deliver(noteId, itemId, dueAt) ?: return
+        // A visible notification keeps the exact due-time token valid for its Snooze/Mark-done
+        // actions even when its platform callbacks are delayed (no permission callback/binder call).
+        if (notifications.canPost()) {
+            notifications.show(
+                noteId = noteId,
+                itemId = itemId,
+                dueAt = dueAt,
+                text = details.body.ifBlank { appContext.getString(R.string.notification_reminder) },
+                noteTitle = details.title,
+            )
             return
         }
-        val effectiveAt = expectedAt
-        if (effectiveAt == null || !repository.isReminderCurrent(noteId, itemId, effectiveAt)) {
-            // A stale/cleared/edited or forged delivery must not change current desired state or notify.
-            notifications.cancel(noteId, itemId)
-            return
-        }
-        val note = repository.getNote(noteId)
-        val item = itemId?.let { id -> note?.activeItems?.firstOrNull { it.id == id } }
-        if (note == null || (itemId != null && (item == null || item.checked))) {
-            notifications.cancel(noteId, itemId)
-            return
-        }
-        val text = item?.text ?: note.note.body
-        val title = note.note.body.lineSequence().firstOrNull { it.isNotBlank() }
-            ?: appContext.getString(if (itemId != null) R.string.notification_checklist else R.string.notification_note)
-        if (itemId != null) repository.setItemReminder(itemId, null) else repository.setNoteReminder(noteId, null)
-        if (!notifications.canPost()) return
-        notifications.show(noteId, itemId, text.ifBlank { appContext.getString(R.string.notification_reminder) }, title)
+        // With no notification actions available, consume and resolve the terminal item now.
+        repository.consumeReminder(noteId, itemId, expectedAt = dueAt, markDone = itemId != null) ?: return
+        if (itemId == null) repository.setNoteReminder(noteId, null) else repository.setItemReminder(itemId, null)
     }
 
     companion object {
-        const val EXTRA_NOTE_ID = "noteId"
-        const val EXTRA_ITEM_ID = "itemId"
-        const val EXTRA_REMINDER_AT = "reminderAt"
-        const val ACTION_SNOOZE = "com.crowleysimon.notes.SNOOZE"
-        const val ACTION_MARK_DONE = "com.crowleysimon.notes.MARK_DONE"
+        const val ACTION_SNOOZE = "com.crowleysimon.notes.action.SNOOZE"
+        const val ACTION_MARK_DONE = "com.crowleysimon.notes.action.MARK_DONE"
+        const val EXTRA_NOTE_ID = "com.crowleysimon.notes.extra.NOTE_ID"
+        const val EXTRA_ITEM_ID = "com.crowleysimon.notes.extra.ITEM_ID"
+        const val EXTRA_REMINDER_AT = "com.crowleysimon.notes.extra.REMINDER_AT"
     }
 }

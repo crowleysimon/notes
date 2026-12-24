@@ -32,6 +32,7 @@ class ReminderReceiverTest {
     private lateinit var repository: NotesRepository
     private lateinit var notifications: ReminderNotifications
     private lateinit var receiver: ReminderReceiver
+    private lateinit var scheduler: FakeReminderScheduler
 
     private val clock = Clock.fixed(Instant.parse("2026-09-11T10:00:00Z"), ZoneId.of("UTC"))
 
@@ -45,17 +46,12 @@ class ReminderReceiverTest {
             .build()
         repository = NotesRepository(database.notesDao(), clock)
         notifications = ReminderNotifications(context, repository)
+        scheduler = FakeReminderScheduler()
         receiver = ReminderReceiver().apply {
-            this.repository = this@ReminderReceiverTest.repository
-            this.notifications = this@ReminderReceiverTest.notifications
+            repository = this@ReminderReceiverTest.repository
+            notifications = this@ReminderReceiverTest.notifications
             appContext = this@ReminderReceiverTest.context
-            actionHandler = ReminderActionHandler(
-                repository = this@ReminderReceiverTest.repository,
-                scheduler = FakeReminderScheduler(),
-                notifications = this@ReminderReceiverTest.notifications,
-                clock = clock,
-                context = this@ReminderReceiverTest.context,
-            )
+            actionHandler = ReminderActionHandler(this@ReminderReceiverTest.repository, scheduler, notifications, clock)
         }
     }
 
@@ -81,22 +77,50 @@ class ReminderReceiverTest {
         val noteId = repository.createTextNote("Call Mum")
         repository.setNoteReminder(noteId, clock.millis() + 60_000)
 
-        receiver.handle(null, noteId, null)
+        receiver.handle(null, noteId, null, null)
 
         assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
         assertTrue(repository.observeNote(noteId).first()!!.note.reminderAt != null)
     }
 
     @Test
-    fun `show branch posts a notification and clears the note reminder`() = runTest {
+    fun `show branch posts a notification and keeps its action token valid`() = runTest {
         val noteId = repository.createTextNote("Call Mum")
         val reminderAt = clock.millis() + 60_000
         repository.setNoteReminder(noteId, reminderAt)
 
         receiver.handle(null, noteId, null, reminderAt)
 
-        assertNull(repository.observeNote(noteId).first()!!.note.reminderAt)
+        assertEquals(reminderAt, repository.observeNote(noteId).first()!!.note.reminderAt)
         assertEquals(1, NotificationManagerCompat.from(context).activeNotifications.size)
+    }
+
+    @Test
+    fun `tokenless actions cannot move or complete a current reminder`() = runTest {
+        val noteId = repository.createTextNote("Call Mum")
+        val dueAt = clock.millis() + 60_000
+        repository.setNoteReminder(noteId, dueAt)
+
+        receiver.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null, null)
+        receiver.handle(ReminderReceiver.ACTION_MARK_DONE, noteId, null, null)
+
+        assertEquals(dueAt, repository.observeNote(noteId).first()!!.note.reminderAt)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(scheduler.cancelled.isEmpty())
+    }
+
+    @Test
+    fun `notification actions keep the exact token and can still snooze after delivery`() = runTest {
+        val noteId = repository.createTextNote("Call Mum")
+        val reminderAt = clock.millis() + 60_000
+        repository.setNoteReminder(noteId, reminderAt)
+
+        receiver.handle(null, noteId, null, reminderAt)
+        receiver.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null, reminderAt)
+
+        assertEquals(clock.millis() + 600_000, repository.observeNote(noteId).first()!!.note.reminderAt)
+        assertEquals(1, scheduler.scheduled.size)
+        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
     }
 
     @Test
@@ -108,13 +132,9 @@ class ReminderReceiverTest {
         receiver.handle(null, noteId, null, reminderAt)
 
         val notification = shadowOf(context.getSystemService(NotificationManager::class.java))
-            .allNotifications
-            .single()
-        assertEquals("Call Mum", notification.extras.getCharSequence(Notification.EXTRA_TITLE))
-        assertEquals(
-            "Call Mum\nabout the shed",
-            notification.extras.getCharSequence(Notification.EXTRA_TEXT),
-        )
+            .allNotifications.single()
+        assertEquals("Call Mum\nabout the shed", notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals("Call Mum\nabout the shed", notification.extras.getCharSequence(Notification.EXTRA_TEXT))
     }
 
     @Test
@@ -122,8 +142,7 @@ class ReminderReceiverTest {
         val noteId = repository.createTextNote("Call Mum")
         val reminderAt = clock.millis() + 60_000
         repository.setNoteReminder(noteId, reminderAt)
-        shadowOf(context.getSystemService(NotificationManager::class.java))
-            .setNotificationsEnabled(false)
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
 
         receiver.handle(null, noteId, null, reminderAt)
 
@@ -132,37 +151,57 @@ class ReminderReceiverTest {
     }
 
     @Test
-    fun `show branch ignores a soft-deleted note and cancels its notification`() = runTest {
+    fun `stale alarm for a soft deleted note does not post a new notification`() = runTest {
         val noteId = repository.createTextNote("Call Mum")
         val reminderAt = clock.millis() + 60_000
         repository.setNoteReminder(noteId, reminderAt)
-        notifications.show(noteId, null, "Call Mum", "Call Mum")
+        notifications.show(noteId, null, reminderAt, "Call Mum", "Call Mum")
         repository.deleteNote(noteId)
 
         receiver.handle(null, noteId, null, reminderAt)
 
-        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+        assertEquals(1, NotificationManagerCompat.from(context).activeNotifications.size)
     }
 
     @Test
-    fun `show branch cancels the notification for a missing note`() = runTest {
-        notifications.show("gone", null, "Call Mum", "Call Mum")
+    fun `missing token cannot produce a second notification for a missing target`() = runTest {
+        val dueAt = clock.millis() + 60_000
+        notifications.show("gone", null, dueAt, "Call Mum", "Call Mum")
 
-        receiver.handle(null, "gone", null)
+        receiver.handle(null, "gone", null, null)
 
-        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+        assertEquals(1, NotificationManagerCompat.from(context).activeNotifications.size)
     }
 
     @Test
-    fun `show branch ignores a soft-deleted item and cancels its notification`() = runTest {
+    fun `stale item alarm does not post another notification`() = runTest {
         val listId = repository.createChecklist("Chores", listOf("Take bins out"))
         val itemId = repository.observeNote(listId).first()!!.activeItems.single().id
-        notifications.show(listId, itemId, "Take bins out", "Chores")
+        val dueAt = clock.millis() + 60_000
+        repository.setItemReminder(itemId, dueAt)
+        notifications.show(listId, itemId, dueAt, "Take bins out", "Chores")
         repository.deleteItem(itemId)
 
-        receiver.handle(null, listId, itemId)
+        receiver.handle(null, listId, itemId, dueAt)
 
-        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+        assertEquals(1, NotificationManagerCompat.from(context).activeNotifications.size)
         assertTrue(repository.futureReminders().isEmpty())
+    }
+
+    @Test
+    fun `receiver action routes exact due token and rejects a rescheduled target`() = runTest {
+        val noteId = repository.createTextNote("Call Mum")
+        val dueAt = clock.millis() + 60_000
+        repository.setNoteReminder(noteId, dueAt)
+
+        receiver.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null, dueAt - 1)
+
+        assertEquals(dueAt, repository.observeNote(noteId).first()!!.note.reminderAt)
+        assertTrue(scheduler.scheduled.isEmpty())
+
+        receiver.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null, dueAt)
+
+        assertEquals(clock.millis() + 600_000, repository.observeNote(noteId).first()!!.note.reminderAt)
+        assertEquals(1, scheduler.scheduled.size)
     }
 }

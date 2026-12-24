@@ -70,7 +70,7 @@ class SettingsScreenTest {
             ExportSerializer(NotesRepository(database.notesDao(), clock), clock),
             clock,
             settings,
-            SafeDocumentWriter(context),
+            SafeDocumentWriter(),
         ).also { viewModels += it }
     }
 

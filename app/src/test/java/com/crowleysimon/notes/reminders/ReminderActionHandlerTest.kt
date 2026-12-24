@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -32,6 +33,7 @@ class ReminderActionHandlerTest {
     private lateinit var handler: ReminderActionHandler
 
     private val clock = Clock.fixed(Instant.parse("2026-09-11T10:00:00Z"), ZoneId.of("UTC"))
+    private val dueAt = clock.millis() + 60_000L
 
     @Before
     fun setUp() {
@@ -43,13 +45,7 @@ class ReminderActionHandlerTest {
         repository = NotesRepository(database.notesDao(), clock)
         scheduler = FakeReminderScheduler()
         notifications = ReminderNotifications(context, repository)
-        handler = ReminderActionHandler(
-            repository = repository,
-            scheduler = scheduler,
-            notifications = notifications,
-            clock = clock,
-            context = context,
-        )
+        handler = ReminderActionHandler(repository, scheduler, notifications, clock)
     }
 
     @After
@@ -58,10 +54,11 @@ class ReminderActionHandlerTest {
     }
 
     @Test
-    fun `snooze schedules ten minutes later and persists it`() = runTest {
+    fun `snooze with the exact due token schedules ten minutes later and persists it`() = runTest {
         val noteId = repository.createTextNote("Call Mum")
+        repository.setNoteReminder(noteId, dueAt)
 
-        handler.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null)
+        handler.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null, dueAt)
 
         val at = clock.millis() + 600_000L
         assertEquals(1, scheduler.scheduled.size)
@@ -71,12 +68,31 @@ class ReminderActionHandlerTest {
     }
 
     @Test
-    fun `mark done checks a checklist item and clears its reminder`() = runTest {
+    fun `snooze validates an item due time rather than its parent note due time`() = runTest {
         val listId = repository.createChecklist("Chores", listOf("Take bins out"))
         val itemId = repository.observeNote(listId).first()!!.activeItems.single().id
-        repository.setItemReminder(itemId, clock.millis() + 60_000)
+        val noteDueAt = dueAt + 120_000L
+        repository.setNoteReminder(listId, noteDueAt)
+        repository.setItemReminder(itemId, dueAt)
 
-        handler.handle(ReminderReceiver.ACTION_MARK_DONE, listId, itemId)
+        handler.handle(ReminderReceiver.ACTION_SNOOZE, listId, itemId, dueAt)
+
+        val at = clock.millis() + 600_000L
+        val note = repository.observeNote(listId).first()!!
+        assertEquals(at, note.activeItems.single().reminderAt)
+        assertEquals("Snoozing an item leaves the independent note reminder alone", noteDueAt, note.note.reminderAt)
+        assertEquals(1, scheduler.scheduled.size)
+        assertEquals(itemId, scheduler.scheduled.single().first.itemId)
+        assertEquals(at, scheduler.scheduled.single().second)
+    }
+
+    @Test
+    fun `mark done checks a checklist item and clears its exact reminder`() = runTest {
+        val listId = repository.createChecklist("Chores", listOf("Take bins out"))
+        val itemId = repository.observeNote(listId).first()!!.activeItems.single().id
+        repository.setItemReminder(itemId, dueAt)
+
+        handler.handle(ReminderReceiver.ACTION_MARK_DONE, listId, itemId, dueAt)
 
         val item = repository.observeNote(listId).first()!!.activeItems.single()
         assertEquals(1, repository.observeNotes().first().single().checkedCount)
@@ -84,50 +100,61 @@ class ReminderActionHandlerTest {
     }
 
     @Test
-    fun `mark done clears a note reminder`() = runTest {
+    fun `mark done clears an exact note reminder`() = runTest {
         val noteId = repository.createTextNote("Call Mum")
-        repository.setNoteReminder(noteId, clock.millis() + 60_000)
+        repository.setNoteReminder(noteId, dueAt)
 
-        handler.handle(ReminderReceiver.ACTION_MARK_DONE, noteId, null)
+        handler.handle(ReminderReceiver.ACTION_MARK_DONE, noteId, null, dueAt)
 
         assertNull(repository.observeNote(noteId).first()!!.note.reminderAt)
     }
 
     @Test
-    fun `snooze on a deleted note cancels the notification and does not reschedule`() = runTest {
+    fun `old snooze cannot move a rescheduled reminder or cancel its alarm`() = runTest {
         val noteId = repository.createTextNote("Call Mum")
-        repository.setNoteReminder(noteId, clock.millis() + 60_000)
-        notifications.show(noteId, null, "Call Mum", "Call Mum")
-        repository.deleteNote(noteId)
+        val newDueAt = dueAt + 120_000L
+        repository.setNoteReminder(noteId, dueAt)
+        notifications.show(noteId, null, dueAt, "Call Mum", "Call Mum")
+        repository.setNoteReminder(noteId, newDueAt)
 
-        handler.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null)
+        handler.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null, dueAt)
 
+        assertEquals(newDueAt, repository.observeNote(noteId).first()!!.note.reminderAt)
         assertTrue(scheduler.scheduled.isEmpty())
-        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+        assertTrue(scheduler.cancelled.isEmpty())
+        assertEquals(1, NotificationManagerCompat.from(context).activeNotifications.size)
     }
 
     @Test
-    fun `snooze on a deleted item cancels the notification and does not reschedule`() = runTest {
+    fun `old mark done cannot check a rescheduled item or cancel its alarm`() = runTest {
         val listId = repository.createChecklist("Chores", listOf("Take bins out"))
         val itemId = repository.observeNote(listId).first()!!.activeItems.single().id
-        repository.setItemReminder(itemId, clock.millis() + 60_000)
-        notifications.show(listId, itemId, "Take bins out", "Chores")
-        repository.deleteItem(itemId)
+        val newDueAt = dueAt + 120_000L
+        repository.setItemReminder(itemId, dueAt)
+        notifications.show(listId, itemId, dueAt, "Take bins out", "Chores")
+        repository.setItemReminder(itemId, newDueAt)
 
-        handler.handle(ReminderReceiver.ACTION_SNOOZE, listId, itemId)
+        handler.handle(ReminderReceiver.ACTION_MARK_DONE, listId, itemId, dueAt)
 
-        assertTrue(scheduler.scheduled.isEmpty())
-        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+        val item = repository.observeNote(listId).first()!!.activeItems.single()
+        assertEquals(newDueAt, item.reminderAt)
+        assertFalse(item.checked)
+        assertTrue(scheduler.cancelled.isEmpty())
+        assertEquals(1, NotificationManagerCompat.from(context).activeNotifications.size)
     }
 
     @Test
-    fun `mark done on a deleted note cancels the notification`() = runTest {
+    fun `both actions do nothing when their exact reminder was cleared`() = runTest {
         val noteId = repository.createTextNote("Call Mum")
-        notifications.show(noteId, null, "Call Mum", "Call Mum")
-        repository.deleteNote(noteId)
+        repository.setNoteReminder(noteId, dueAt)
+        notifications.show(noteId, null, dueAt, "Call Mum", "Call Mum")
+        repository.setNoteReminder(noteId, null)
 
-        handler.handle(ReminderReceiver.ACTION_MARK_DONE, noteId, null)
+        handler.handle(ReminderReceiver.ACTION_SNOOZE, noteId, null, dueAt)
+        handler.handle(ReminderReceiver.ACTION_MARK_DONE, noteId, null, dueAt)
 
-        assertTrue(NotificationManagerCompat.from(context).activeNotifications.isEmpty())
+        assertNull(repository.observeNote(noteId).first()!!.note.reminderAt)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(scheduler.cancelled.isEmpty())
     }
 }
