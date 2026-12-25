@@ -5,10 +5,6 @@ import android.app.Application
 import android.content.Intent
 import android.provider.Settings
 import android.view.KeyEvent
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NoteKind
 import com.crowleysimon.notes.data.NotesDatabase
@@ -16,6 +12,8 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
 import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.nextStartedIntent
+import com.crowleysimon.notes.testing.robots.FocusMemoryRobot
+import com.crowleysimon.notes.testing.robots.MainActivityHost
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -57,7 +55,8 @@ class FocusMemoryFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val host = MainActivityHost()
+    private val robot = FocusMemoryRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -80,17 +79,17 @@ class FocusMemoryFlowTest {
     }
 
     private fun press(keyCode: Int, repeatCount: Int = 0) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode, repeatCount) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKey(keyCode, repeatCount) }
+        robot.waitForIdle()
     }
 
     private fun centre(repeatCount: Int = 0) = press(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount)
 
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun openMoreWithStar() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
         press(KeyEvent.KEYCODE_STAR)
         assertTrue("Star opens the list-context More menu", onScreen("New text note"))
     }
@@ -104,8 +103,8 @@ class FocusMemoryFlowTest {
 
     private fun awaitStarted(action: String): Intent {
         var found: Intent? = null
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.activity.nextStartedIntent()?.let { if (it.action == action) found = it }
+        robot.waitUntil(timeoutMillis = 10_000) {
+            robot.activity.nextStartedIntent()?.let { if (it.action == action) found = it }
             found != null
         }
         return found!!
@@ -116,7 +115,7 @@ class FocusMemoryFlowTest {
         openMoreWithStar()
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_BACK)
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         press(KeyEvent.KEYCODE_STAR)
         centre()
@@ -145,7 +144,7 @@ class FocusMemoryFlowTest {
         val intent = awaitStarted(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         assertEquals(
             "the restored row must be Notifications, not Theme",
-            composeRule.activity.packageName,
+            robot.activity.packageName,
             intent.getStringExtra(Settings.EXTRA_APP_PACKAGE),
         )
         assertTrue("Theme must not have cycled", onScreen("Theme: System"))

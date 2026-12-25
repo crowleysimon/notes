@@ -3,16 +3,12 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.os.Looper
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.di.TestAppModule
+import com.crowleysimon.notes.testing.robots.MainActivityHost
+import com.crowleysimon.notes.testing.robots.OverdueTickRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -48,7 +44,8 @@ class OverdueTickFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val host = MainActivityHost()
+    private val robot = OverdueTickRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -73,19 +70,19 @@ class OverdueTickFlowTest {
     }
 
     private fun assertState(text: String) {
-        composeRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text),
+        robot.onNode(
+            robot.hasStateDescription(text),
         ).assertExists()
     }
 
     private fun onScreenContentDescription(text: String): Boolean =
-        composeRule.onAllNodesWithContentDescription(text).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithContentDescription(text).fetchSemanticsNodes().isNotEmpty()
 
     /** Moves the pinned clock past the reminder and fires the 30 s ticker. */
     private fun advancePastTheTick() {
         TestAppModule.clock.advanceBy(Duration.ofMinutes(15))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
-        composeRule.waitForIdle()
+        robot.waitForIdle()
     }
 
     @Test
@@ -94,8 +91,8 @@ class OverdueTickFlowTest {
         val id = runBlocking { repository.createTextNote("Call Mum") }
         runBlocking { repository.setNoteReminder(id, base.toEpochMilli() + 10 * 60_000) }
 
-        composeRule.onNodeWithText("Call Mum").performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("Call Mum").performClick()
+        robot.waitForIdle()
         assertState("Upcoming")
         assertEquals(0, onScreenNodesWithState("Overdue"))
 
@@ -112,8 +109,8 @@ class OverdueTickFlowTest {
         val itemId = runBlocking { repository.getNote(id) }!!.activeItems.single().id
         runBlocking { repository.setItemReminder(itemId, base.toEpochMilli() + 10 * 60_000) }
 
-        composeRule.onNodeWithText("Chores").performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("Chores").performClick()
+        robot.waitForIdle()
         assertTrue("the item's bell must be drawn", onScreenContentDescription("Reminder"))
         assertEquals("the item's reminder state must be drawn", 1, onScreenNodesWithState("Upcoming"))
 
@@ -124,7 +121,7 @@ class OverdueTickFlowTest {
     }
 
     private fun onScreenNodesWithState(text: String): Int =
-        composeRule.onAllNodes(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text),
+        robot.onAllNodes(
+            robot.hasStateDescription(text),
         ).fetchSemanticsNodes().size
 }

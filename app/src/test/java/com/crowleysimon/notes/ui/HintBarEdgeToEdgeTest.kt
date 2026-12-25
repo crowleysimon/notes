@@ -1,27 +1,18 @@
 package com.crowleysimon.notes.ui
 
 import android.content.Context
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.test.DeviceConfigurationOverride
-import androidx.compose.ui.test.WindowInsets as OverriddenWindowInsets
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.waitUntilAtLeastOneExists
-import androidx.core.graphics.Insets
-import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.family.ui.components.FamilyHintBarStyle
 import com.crowleysimon.family.ui.components.LocalFamilyHintBarStyle
 import com.crowleysimon.notes.MainActivity
 import com.crowleysimon.notes.R
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
+import com.crowleysimon.notes.testing.robots.HintBarRobot
+import com.crowleysimon.notes.testing.robots.MainActivityHost
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.Navigator
 import com.crowleysimon.notes.ui.theme.NotesTheme
@@ -67,7 +58,8 @@ class HintBarEdgeToEdgeTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val host = MainActivityHost()
+    private val robot = HintBarRobot(host)
 
     private val navigator = Navigator()
     private val controller = AppController(navigator)
@@ -84,43 +76,29 @@ class HintBarEdgeToEdgeTest {
     @Test
     fun theHintBarBackgroundReachesTheBottomOfTheScreen() {
         val navBarPx = 96
-        composeRule.runOnUiThread {
-            composeRule.activity.setContent {
-                DeviceConfigurationOverride(
-                    DeviceConfigurationOverride.OverriddenWindowInsets(
-                        WindowInsetsCompat.Builder()
-                            .setInsets(
-                                WindowInsetsCompat.Type.navigationBars(),
-                                Insets.of(0, 0, 0, navBarPx),
-                            )
-                            .build(),
-                    ),
+        robot.setContentWithNavigationBarInset(navBarPx) {
+            NotesTheme {
+                CompositionLocalProvider(
+                    LocalFamilyHintBarStyle provides FamilyHintBarStyle.DEFAULT,
                 ) {
-                    NotesTheme {
-                        CompositionLocalProvider(
-                            LocalFamilyHintBarStyle provides FamilyHintBarStyle.DEFAULT,
-                        ) {
-                            Surface(modifier = Modifier.fillMaxSize()) {
-                                NotesRoot(navigator = navigator, controller = controller)
-                            }
-                        }
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        NotesRoot(navigator = navigator, controller = controller)
                     }
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(
-            hasText(str(R.string.list_new)),
+        robot.waitUntilAtLeastOneExists(
+            robot.hasText(str(R.string.list_new)),
             timeoutMillis = 5_000,
         )
 
-        val pixels = composeRule.onRoot().captureToImage().toPixelMap()
-        val centre = pixels.width / 2
-        val bottom = pixels[centre, pixels.height - 2]
+        val pixels = robot.samplePixels(navBarPx)
+        val bottom = pixels.bottom
         // Inset above the bottom edge: inside the hint bar whether or not the
         // bar covers the navigation-bar strip (its text sits above it either
         // way), so this is the bar's own colour.
-        val insideTheHintBar = pixels[centre, pixels.height - navBarPx - 2]
-        val screenBackground = pixels[pixels.width - 2, 2]
+        val insideTheHintBar = pixels.insideTheHintBar
+        val screenBackground = pixels.screenBackground
 
         assertNotEquals(
             "the screen background must be visible somewhere other than the bar",

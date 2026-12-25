@@ -1,14 +1,10 @@
 package com.crowleysimon.notes
 
 import android.app.UiModeManager
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.settings.ThemeMode
+import com.crowleysimon.notes.testing.robots.MainActivityHost
+import com.crowleysimon.notes.testing.robots.ThemeToggleRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -32,7 +28,8 @@ class ThemeToggleTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val host = MainActivityHost()
+    private val robot = ThemeToggleRobot(host)
 
     @Inject
     lateinit var settings: SettingsStore
@@ -43,31 +40,29 @@ class ThemeToggleTest {
     }
 
     private fun themeLabel(): String? {
-        val nodes = composeRule.onAllNodesWithText("Theme: ", substring = true).fetchSemanticsNodes()
-        val node = nodes.firstOrNull() ?: return null
-        return node.config[SemanticsProperties.Text].firstOrNull()?.text
+        return robot.firstText("Theme: ", substring = true)
     }
 
     private fun appliedNightMode(): Int =
-        shadowOf(composeRule.activity.getSystemService(UiModeManager::class.java))
+        shadowOf(robot.activity.getSystemService(UiModeManager::class.java))
             .applicationNightMode
 
     @Test
     fun themeSettingCycles() {
-        composeRule.onNodeWithText("More").performClick()
-        composeRule.onNodeWithText("Settings", substring = true).performClick()
+        robot.onNodeWithText("More").performClick()
+        robot.onNodeWithText("Settings", substring = true).performClick()
 
         val before = runBlocking { settings.themeMode.first() }
         val beforeLabel = themeLabel()!!
-        composeRule.onNodeWithText(beforeLabel).performClick()
+        robot.onNodeWithText(beforeLabel).performClick()
         val expected = before.next()
 
         // The label is derived from the store's flow, so waiting for it to leave the
         // old value is waiting for the store to have written the new one. The
         // platform mapping then gets its own wait — a single idle frame would assert
         // before `LaunchedEffect(themeMode)` has run.
-        composeRule.waitUntil(timeoutMillis = 5_000) { themeLabel() != beforeLabel }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitUntil(timeoutMillis = 5_000) { themeLabel() != beforeLabel }
+        robot.waitUntil(timeoutMillis = 5_000) {
             appliedNightMode() == expected.toUiNightMode()
         }
 
@@ -81,6 +76,6 @@ class ThemeToggleTest {
             expected.toUiNightMode(),
             appliedNightMode(),
         )
-        composeRule.onNodeWithText(themeLabel()!!).assertIsDisplayed()
+        robot.onNodeWithText(themeLabel()!!).assertIsDisplayed()
     }
 }

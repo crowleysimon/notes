@@ -3,15 +3,12 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.content.Intent
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.di.RecordingVoiceCapture
+import com.crowleysimon.notes.testing.robots.CaptureRobot
+import com.crowleysimon.notes.testing.robots.MainActivityHost
 import com.crowleysimon.notes.voice.VoiceCapture
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -39,7 +36,8 @@ class CaptureFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val host = MainActivityHost()
+    private val robot = CaptureRobot(host)
 
     @Inject
     lateinit var voiceCapture: VoiceCapture
@@ -64,42 +62,42 @@ class CaptureFlowTest {
 
     @Test
     fun dictationSavesAndOffersUndo() {
-        composeRule.onNodeWithText("Call").performClick()
-        composeRule.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        robot.onNodeWithText("Call").performClick()
+        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
 
-        composeRule.runOnIdle {
+        robot.runOnIdle {
             (voiceCapture as RecordingVoiceCapture).emit("Call Mum tomorrow")
         }
 
-        composeRule.onNodeWithText("Stop").performClick()
-        composeRule.onNodeWithText("Saved", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Undo").assertIsDisplayed()
+        robot.onNodeWithText("Stop").performClick()
+        robot.onNodeWithText("Saved", substring = true).assertIsDisplayed()
+        robot.onNodeWithText("Undo").assertIsDisplayed()
     }
 
     @Test
     fun dictationDiscardsWhenNotificationIntentNavigatesAwayWithNoSpeech() {
-        composeRule.onNodeWithText("Call").performClick()
-        composeRule.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        robot.onNodeWithText("Call").performClick()
+        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
         val capture = voiceCapture as RecordingVoiceCapture
 
         navigateAwayToNote()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Note not found").fetchSemanticsNodes().isNotEmpty()
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodesWithText("Note not found").fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(capture.cancelled)
     }
 
     @Test
     fun dictationSavesWhenNotificationIntentNavigatesAwayWithSpeech() {
-        composeRule.onNodeWithText("Call").performClick()
-        composeRule.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        robot.onNodeWithText("Call").performClick()
+        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
         val capture = voiceCapture as RecordingVoiceCapture
-        composeRule.runOnIdle { capture.emit("Call Mum tomorrow") }
+        robot.runOnIdle { capture.emit("Call Mum tomorrow") }
 
         navigateAwayToNote()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { capture.stopped }
+        robot.waitUntil(timeoutMillis = 5_000) { capture.stopped }
         assertFalse(capture.cancelled)
         val notes = runBlocking {
             withTimeout(5_000) { repository.observeNotes().first { it.isNotEmpty() } }
@@ -108,9 +106,9 @@ class CaptureFlowTest {
     }
 
     private fun navigateAwayToNote() {
-        composeRule.runOnUiThread {
-            composeRule.activity.handleNoteIntent(
-                Intent(composeRule.activity, MainActivity::class.java)
+        robot.runOnUiThread {
+            robot.activity.handleNoteIntent(
+                Intent(robot.activity, MainActivity::class.java)
                     .putExtra(MainActivity.EXTRA_NOTE_ID, "note-from-notification"),
             )
         }

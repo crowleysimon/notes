@@ -4,13 +4,6 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.view.KeyEvent
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.R
 import com.crowleysimon.notes.data.NotesDatabase
@@ -19,6 +12,8 @@ import com.crowleysimon.notes.testing.assertConsumed
 import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.dispatchKeyDown
 import com.crowleysimon.notes.testing.dispatchKeyUp
+import com.crowleysimon.notes.testing.robots.KeyNavigationRobot
+import com.crowleysimon.notes.testing.robots.MainActivityHost
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -66,7 +61,8 @@ class KeyNavigationFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val host = MainActivityHost()
+    private val robot = KeyNavigationRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -92,17 +88,17 @@ class KeyNavigationFlowTest {
     }
 
     private fun press(keyCode: Int, repeatCount: Int = 0) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode, repeatCount) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKey(keyCode, repeatCount) }
+        robot.waitForIdle()
     }
 
     /** [press], returning whether the app consumed the press. */
     private fun keyConsumed(keyCode: Int, repeatCount: Int = 0): Boolean {
         var consumed = false
-        composeRule.runOnUiThread {
-            consumed = composeRule.activity.dispatchKey(keyCode, repeatCount)
+        robot.runOnUiThread {
+            consumed = robot.activity.dispatchKey(keyCode, repeatCount)
         }
-        composeRule.waitForIdle()
+        robot.waitForIdle()
         return consumed
     }
 
@@ -115,15 +111,15 @@ class KeyNavigationFlowTest {
      */
     private fun held(keyCode: Int, repeats: Int = 3) {
         for (repeat in 0..repeats) {
-            composeRule.runOnUiThread { composeRule.activity.dispatchKeyDown(keyCode, repeat) }
-            composeRule.waitForIdle()
+            robot.runOnUiThread { robot.activity.dispatchKeyDown(keyCode, repeat) }
+            robot.waitForIdle()
         }
-        composeRule.runOnUiThread { composeRule.activity.dispatchKeyUp(keyCode, repeats) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKeyUp(keyCode, repeats) }
+        robot.waitForIdle()
     }
 
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun noteCount(): Int = runBlocking { repository.observeNotes().first() }.size
 
@@ -141,7 +137,7 @@ class KeyNavigationFlowTest {
         listOf(ALPHA, BRAVO, CHARLIE, DELTA)
             .filter { it != name }
             .forEach { other ->
-                composeRule.onNodeWithText("$other body", substring = true).assertDoesNotExist()
+                robot.onNodeWithText("$other body", substring = true).assertDoesNotExist()
             }
         // The note screen's hint bar labels both OK and Call "Edit", so match the
         // set rather than a single node.
@@ -153,8 +149,8 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `dpad down walks the list and OK opens the focused note`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
-        composeRule.onNodeWithText("$DELTA body", substring = true).assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("$DELTA body", substring = true).assertIsDisplayed()
 
         // Row 0 is Delta, so two downs make row 2: Bravo.
         press(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -166,7 +162,7 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `a held direction key still moves focus on every repeat`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         // A real hold is DOWN(0), DOWN(1), DOWN(2) with one UP at the end; all
         // three downs must walk from row 0 to row 3. Directions are deliberately
@@ -179,7 +175,7 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `a direction event with no initial press still moves focus`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         // repeatCount > 0 on its own is a mid-hold event. Were a direction
         // wrongly guarded on isInitialPress it would be swallowed and focus would
@@ -192,7 +188,7 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `dpad up from the first row wraps to the last`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         press(KeyEvent.KEYCODE_DPAD_UP)
         centre()
@@ -202,7 +198,7 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `dpad down from the last row wraps to the first`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         // Rows are DELTA, CHARLIE, BRAVO, ALPHA top-to-bottom, so four downs
         // from row 0 wrap back to DELTA. A swallowed final Down would leave
@@ -218,21 +214,21 @@ class KeyNavigationFlowTest {
     @Test
     fun `a held OK toggles the focused checklist item exactly once`() {
         val noteId = runBlocking { seedSoleChecklist("Chores", listOf("Bins")) }
-        composeRule.onNodeWithText("Chores").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("[ ] Bins", substring = true).assertIsDisplayed()
+        robot.onNodeWithText("Chores").performClick()
+        robot.waitForIdle()
+        robot.onNodeWithText("[ ] Bins", substring = true).assertIsDisplayed()
 
         centre()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
+        robot.waitForIdle()
+        robot.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
 
         // The regression guard: this is the event a real hold delivers. Unguarded
         // it would toggle a fourth time and land the row back on unticked.
         centre(repeatCount = 3)
-        composeRule.waitForIdle()
+        robot.waitForIdle()
 
-        composeRule.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("[ ] Bins", substring = true).assertDoesNotExist()
+        robot.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
+        robot.onNodeWithText("[ ] Bins", substring = true).assertDoesNotExist()
         assertTrue(
             "the tick must be in the real database, not just on screen",
             runBlocking { repository.getNote(noteId) }!!.activeItems.single().checked,
@@ -242,8 +238,8 @@ class KeyNavigationFlowTest {
     @Test
     fun `several held OK events in a row still tick only once`() {
         val noteId = runBlocking { seedSoleChecklist("Chores", listOf("Bins")) }
-        composeRule.onNodeWithText("Chores").performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("Chores").performClick()
+        robot.waitForIdle()
 
         // A real hold is a stream of KeyDown events with a climbing repeatCount,
         // not one event. Six in total must still be one action. Five repeats
@@ -251,7 +247,7 @@ class KeyNavigationFlowTest {
         // this assertion cannot be satisfied by accident if the guard regresses.
         held(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 5)
 
-        composeRule.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
+        robot.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
         assertTrue(
             "six KeyDowns for one hold must tick exactly once",
             runBlocking { repository.getNote(noteId) }!!.activeItems.single().checked,
@@ -265,7 +261,7 @@ class KeyNavigationFlowTest {
 
         // Row 1 of More is "New text note", and a digit activates its row.
         press(KeyEvent.KEYCODE_1)
-        composeRule.waitForIdle()
+        robot.waitForIdle()
         assertTrue("digit 1 creates a note and opens it for editing", onScreen("Edit"))
 
         // The screen has already moved on to Edit, so the follow-on repeat event
@@ -282,7 +278,7 @@ class KeyNavigationFlowTest {
         // DpadList guards number shortcuts on isInitialPress, so a mid-hold digit
         // must be swallowed entirely rather than confirming row 1 again.
         press(KeyEvent.KEYCODE_1, repeatCount = 3)
-        composeRule.waitForIdle()
+        robot.waitForIdle()
 
         assertEquals("a hold with no initial press must not activate a row", before, noteCount())
         assertTrue("we must still be on More, not jumped to Edit", onScreen("New checklist"))
@@ -336,14 +332,14 @@ class KeyNavigationFlowTest {
      * against a single idle frame, which would be a race.
      */
     private fun awaitTheme(label: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen(label) }
+        robot.waitUntil(timeoutMillis = 5_000) { onScreen(label) }
         assertTrue("expected the theme row to read '$label'", onScreen(label))
     }
 
     private fun settle() {
-        composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeBy(500)
-        composeRule.waitForIdle()
+        robot.waitForIdle()
+        robot.mainClock.advanceTimeBy(500)
+        robot.waitForIdle()
     }
 
     // ------------------------------------------------------------- hardware keys
@@ -362,7 +358,7 @@ class KeyNavigationFlowTest {
      */
     @Test
     fun `the global keys are consumed and Back at the root finishes the app`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         assertConsumed(keyConsumed(KeyEvent.KEYCODE_CALL), "Call at the root")
         assertTrue("Call at the root opens dictation", onScreen("Listening"))
@@ -379,14 +375,14 @@ class KeyNavigationFlowTest {
         press(KeyEvent.KEYCODE_BACK)
         assertTrue(
             "Back at the root has nothing to pop, so it finishes the app",
-            composeRule.activity.isFinishing,
+            robot.activity.isFinishing,
         )
         assertTrue("and the list is still the root behind it", onScreen("Notes"))
     }
 
     @Test
     fun `Call opens dictation from the list and Back returns to it`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         press(KeyEvent.KEYCODE_CALL)
         assertTrue("Call is the primary global action", onScreen("Listening"))
@@ -397,7 +393,7 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `a repeat event for Call does not open dictation`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         // MainActivity guards the hardware keys on repeatCount == 0, so a
         // mid-hold event must be ignored entirely.
@@ -411,7 +407,7 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `a repeat event for Star does not open the More menu`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         press(KeyEvent.KEYCODE_STAR, repeatCount = 2)
         assertFalse("a held Star must not open More", onScreen("New checklist"))
@@ -423,7 +419,7 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `a repeat event for Pound does not open Find`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         // MainActivity guards the hardware keys on repeatCount == 0; a mid-hold
         // Pound must be ignored exactly like Call and Star are.
@@ -437,13 +433,13 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `digit keys are inert on a list without numbered rows`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         // The List passes no numberedItems, so every digit must fall through
         // rather than activating a row. Digit 1 would open row 0 (DELTA) if the
         // bound were ignored — a synchronous navigation, so no write to wait on.
         press(KeyEvent.KEYCODE_1)
-        composeRule.waitForIdle()
+        robot.waitForIdle()
 
         // "New" is the list's hint and "Edit" only exists on a note screen, so
         // the pair separates "still on the list" from "digit opened row 0".
@@ -453,7 +449,7 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `Pound opens Find from the list and Back closes it`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
         press(KeyEvent.KEYCODE_POUND)
         assertTrue("# is the secondary global action", onScreen("Find:"))
@@ -464,8 +460,8 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `Pound opens Find from a note`() {
-        composeRule.onNodeWithText("$ALPHA note", substring = true).performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("$ALPHA note", substring = true).performClick()
+        robot.waitForIdle()
 
         press(KeyEvent.KEYCODE_POUND)
         assertTrue("Find is reachable from a note too", onScreen("Find:"))
@@ -473,8 +469,8 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `Call on a text note opens the editor`() {
-        composeRule.onNodeWithText("$ALPHA note", substring = true).performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("$ALPHA note", substring = true).performClick()
+        robot.waitForIdle()
 
         press(KeyEvent.KEYCODE_CALL)
 
@@ -484,8 +480,8 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `Star on a note opens the note-context menu`() {
-        composeRule.onNodeWithText("$ALPHA note", substring = true).performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("$ALPHA note", substring = true).performClick()
+        robot.waitForIdle()
 
         press(KeyEvent.KEYCODE_STAR)
 
@@ -497,8 +493,8 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `Back leaves a nested screen one level at a time`() {
-        composeRule.onNodeWithText("$ALPHA note", substring = true).performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("$ALPHA note", substring = true).performClick()
+        robot.waitForIdle()
         press(KeyEvent.KEYCODE_POUND)
         assertTrue(onScreen("Find:"))
 
@@ -512,8 +508,8 @@ class KeyNavigationFlowTest {
 
     @Test
     fun `a held Back key does not pop two screens at once`() {
-        composeRule.onNodeWithText("$ALPHA note", substring = true).performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("$ALPHA note", substring = true).performClick()
+        robot.waitForIdle()
         press(KeyEvent.KEYCODE_POUND)
         assertTrue(onScreen("Find:"))
 
@@ -534,7 +530,7 @@ class KeyNavigationFlowTest {
     fun `More hides obvious hints and OK activates the focused row`() {
         openMoreWithStar()
         assertTrue("precondition: row 0 is the text-note action", onScreen("New text note"))
-        composeRule.onNodeWithText("Choose").assertDoesNotExist()
+        robot.onNodeWithText("Choose").assertDoesNotExist()
 
         centre()
 
@@ -571,7 +567,7 @@ class KeyNavigationFlowTest {
         assertGlobalKeysInert("libraries")
 
         centre() // row 0 is a full-text licence
-        composeRule.waitUntil(timeoutMillis = 10_000) { onScreen("TERMS AND CONDITIONS") }
+        robot.waitUntil(timeoutMillis = 10_000) { onScreen("TERMS AND CONDITIONS") }
         assertGlobalKeysInert("TERMS AND CONDITIONS")
     }
 
@@ -582,7 +578,7 @@ class KeyNavigationFlowTest {
         assertGlobalKeysInert("Listening")
 
         press(KeyEvent.KEYCODE_BACK)
-        composeRule.onNodeWithText("$ALPHA note", substring = true).performClick()
+        robot.onNodeWithText("$ALPHA note", substring = true).performClick()
         press(KeyEvent.KEYCODE_CALL)
         assertTrue("the editor must be open", onScreen("Save · changes are kept"))
         assertGlobalKeysInert("Save · changes are kept")
@@ -619,21 +615,21 @@ class KeyNavigationFlowTest {
      */
     @Test
     fun `the hint bar is pinned to the bottom of the screen`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
 
-        val root = composeRule.onRoot().getUnclippedBoundsInRoot()
+        val root = robot.onRoot().getUnclippedBoundsInRoot()
         // The four List hints chunk into two rows; the last row carries Find/More,
         // and its bottom is the bar's content bottom.
-        val lastHintRow = composeRule.onNodeWithText("Find").getUnclippedBoundsInRoot()
+        val lastHintRow = robot.onNodeWithText("Find").getUnclippedBoundsInRoot()
         val gap = (root.bottom - lastHintRow.bottom).value
 
         // The root's bottom is the window; NotesRoot pads the safe drawing insets
         // first, so the bar legitimately sits one inset above it. What must not
         // happen is a bar floating above the padded bottom, which is what a root
         // without the weighted middle does.
-        val insets = composeRule.activity.window.decorView.rootWindowInsets
+        val insets = robot.activity.window.decorView.rootWindowInsets
             ?.getInsets(android.view.WindowInsets.Type.systemBars())?.bottom ?: 0
-        val insetDp = insets / composeRule.activity.resources.displayMetrics.density
+        val insetDp = insets / robot.activity.resources.displayMetrics.density
 
         assertTrue(
             "the hint bar must sit just above the safe-area inset: gap ${gap}dp, inset ${insetDp}dp",
@@ -644,31 +640,31 @@ class KeyNavigationFlowTest {
     @Test
     fun `hardware keys do nothing on a missing note screen`() {
         val missingId = "missing-note-id"
-        composeRule.runOnUiThread {
-            composeRule.activity.handleNoteIntent(
+        robot.runOnUiThread {
+            robot.activity.handleNoteIntent(
                 Intent().putExtra(MainActivity.EXTRA_NOTE_ID, missingId),
             )
         }
-        composeRule.waitForIdle()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.note_not_found))
+        robot.waitForIdle()
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodesWithText(robot.activity.getString(R.string.note_not_found))
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
         // Call would open an empty editor for the missing note.
         press(KeyEvent.KEYCODE_CALL)
-        composeRule.onNodeWithText(composeRule.activity.getString(R.string.note_not_found)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.activity.getString(R.string.title_edit)).assertDoesNotExist()
+        robot.onNodeWithText(robot.activity.getString(R.string.note_not_found)).assertIsDisplayed()
+        robot.onNodeWithText(robot.activity.getString(R.string.title_edit)).assertDoesNotExist()
 
         // Star would open More for the missing note.
         press(KeyEvent.KEYCODE_STAR)
-        composeRule.onNodeWithText(composeRule.activity.getString(R.string.note_not_found)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.activity.getString(R.string.title_more)).assertDoesNotExist()
+        robot.onNodeWithText(robot.activity.getString(R.string.note_not_found)).assertIsDisplayed()
+        robot.onNodeWithText(robot.activity.getString(R.string.title_more)).assertDoesNotExist()
 
         // Pound would open Find from a dead-end screen.
         press(KeyEvent.KEYCODE_POUND)
-        composeRule.onNodeWithText(composeRule.activity.getString(R.string.note_not_found)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.activity.getString(R.string.title_find)).assertDoesNotExist()
+        robot.onNodeWithText(robot.activity.getString(R.string.note_not_found)).assertIsDisplayed()
+        robot.onNodeWithText(robot.activity.getString(R.string.title_find)).assertDoesNotExist()
     }
 
     // -------------------------------------------------------------------- helpers
@@ -680,7 +676,7 @@ class KeyNavigationFlowTest {
     }
 
     private fun openMoreWithStar() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        robot.onNodeWithText("Notes").assertIsDisplayed()
         press(KeyEvent.KEYCODE_STAR)
         assertTrue("Star opens the list-context More menu", onScreen("New text note"))
     }
@@ -692,7 +688,7 @@ class KeyNavigationFlowTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         centre()
-        composeRule.waitForIdle()
+        robot.waitForIdle()
         assertTrue("we must be on Settings", onScreen("Theme:"))
     }
 

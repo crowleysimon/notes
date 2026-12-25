@@ -9,15 +9,6 @@ import android.content.DialogInterface
 import android.os.Looper.getMainLooper
 import android.provider.Settings
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -28,6 +19,8 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.testing.FakeReminderScheduler
 import com.crowleysimon.notes.testing.grantPostNotifications
+import com.crowleysimon.notes.testing.robots.ComposeRobotHost
+import com.crowleysimon.notes.testing.robots.RemindScreenRobot
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -62,7 +55,8 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 class RemindScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val host = ComposeRobotHost()
+    private val robot = RemindScreenRobot(host)
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -138,7 +132,7 @@ class RemindScreenTest {
     ) {
         closed = 0
         viewModels += screenViewModel
-        composeRule.setContent {
+        robot.setContent {
             RemindScreen(
                 noteId = noteId,
                 itemId = itemId,
@@ -149,8 +143,8 @@ class RemindScreenTest {
     }
 
     private fun awaitText(text: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -159,12 +153,12 @@ class RemindScreenTest {
         val noteId = runBlocking { repository.createTextNote("Call Mum") }
         setScreen(noteId)
 
-        composeRule.onNodeWithText(str(R.string.title_remind)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.preset_in_one_hour)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.preset_tonight)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.preset_tomorrow)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.preset_custom)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.remind_clear)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.title_remind)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.preset_in_one_hour)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.preset_tonight)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.preset_tomorrow)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.preset_custom)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.remind_clear)).assertIsDisplayed()
     }
 
     @Test
@@ -174,12 +168,12 @@ class RemindScreenTest {
         val noteId = runBlocking { repository.createTextNote("Call Mum") }
         setScreen(noteId, screenViewModel = eveningViewModel)
 
-        composeRule.onNodeWithText("Tomorrow 6:00pm").assertIsDisplayed()
-        composeRule.onNodeWithText("Tonight 6:00pm").assertDoesNotExist()
+        robot.onNodeWithText("Tomorrow 6:00pm").assertIsDisplayed()
+        robot.onNodeWithText("Tonight 6:00pm").assertDoesNotExist()
 
-        composeRule.onNodeWithText("Tomorrow 6:00pm").performClick()
+        robot.onNodeWithText("Tomorrow 6:00pm").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduler.scheduled.size == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { scheduler.scheduled.size == 1 }
         assertEquals(
             Instant.parse("2026-09-12T18:00:00Z").toEpochMilli(),
             scheduler.scheduled.single().second,
@@ -193,8 +187,8 @@ class RemindScreenTest {
         val noteId = runBlocking { repository.createTextNote("Call Mum") }
         setScreen(noteId, screenViewModel = afternoonViewModel)
 
-        composeRule.onNodeWithText("Tonight 6:00pm").assertIsDisplayed()
-        composeRule.onNodeWithText("Tomorrow 6:00pm").assertDoesNotExist()
+        robot.onNodeWithText("Tonight 6:00pm").assertIsDisplayed()
+        robot.onNodeWithText("Tomorrow 6:00pm").assertDoesNotExist()
     }
 
     @Test
@@ -209,7 +203,7 @@ class RemindScreenTest {
             str(R.string.remind_overdue_suffix)
         awaitText(expected)
         // A current reminder that is not overdue must not carry the suffix.
-        composeRule.onNodeWithText(
+        robot.onNodeWithText(
             str(R.string.remind_current, "Fri 11 Sep 2026, 10:59") +
                 str(R.string.remind_overdue_suffix),
         ).assertDoesNotExist()
@@ -223,7 +217,7 @@ class RemindScreenTest {
         setScreen(noteId)
 
         awaitText(str(R.string.remind_current, "Fri 11 Sep 2026, 11:00"))
-        composeRule.onNodeWithText(
+        robot.onNodeWithText(
             str(R.string.remind_current, "Fri 11 Sep 2026, 11:00") +
                 str(R.string.remind_overdue_suffix),
         ).assertDoesNotExist()
@@ -238,9 +232,9 @@ class RemindScreenTest {
         assertEquals(
             "a note with no reminder should show no current-reminder line",
             0,
-            composeRule.onAllNodes(
+            robot.onAllNodes(
                 // "Current: %1$s" is a format string, so match its literal prefix.
-                hasText("Current: ", substring = true),
+                robot.hasText("Current: ", substring = true),
             ).fetchSemanticsNodes().size,
         )
     }
@@ -253,10 +247,10 @@ class RemindScreenTest {
         awaitText(str(R.string.preset_in_one_hour))
 
         // With no warnings, the first preset is the initial focus.
-        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        robot.pressKey(Key.DirectionCenter)
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduler.scheduled.size == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { scheduler.scheduled.size == 1 }
         // 10:00 UTC plus an hour, from the fixed clock rather than the wall clock.
         assertEquals(clock.millis() + 60 * 60_000, scheduler.scheduled.single().second)
         assertEquals(noteId, scheduler.scheduled.single().first.noteId)
@@ -270,11 +264,11 @@ class RemindScreenTest {
         setScreen(noteId)
         awaitText(str(R.string.preset_in_one_hour))
 
-        composeRule.onNodeWithText(str(R.string.preset_in_one_hour)).performClick()
+        robot.onNodeWithText(str(R.string.preset_in_one_hour)).performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduler.scheduled.size == 1 }
-        composeRule.onNodeWithText("Reminder saved — notifications are off").assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.title_remind)).assertIsDisplayed()
+        robot.waitUntil(timeoutMillis = 5_000) { scheduler.scheduled.size == 1 }
+        robot.onNodeWithText("Reminder saved — notifications are off").assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.title_remind)).assertIsDisplayed()
         assertEquals("the screen must stay open while notifications are off", 0, closed)
     }
 
@@ -285,10 +279,10 @@ class RemindScreenTest {
         setScreen(noteId)
         awaitText(str(R.string.remind_clear))
 
-        composeRule.onNodeWithText(str(R.string.remind_clear)).performClick()
+        robot.onNodeWithText(str(R.string.remind_clear)).performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduler.cancelled.isNotEmpty() }
+        robot.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { scheduler.cancelled.isNotEmpty() }
         assertEquals(null, runBlocking { repository.observeNote(noteId).first() }!!.note.reminderAt)
     }
 
@@ -318,7 +312,7 @@ class RemindScreenTest {
         )
         val noteId = runBlocking { repository.createTextNote("Call Mum") }
         viewModels += seededViewModel
-        composeRule.setContent {
+        robot.setContent {
             RemindScreen(
                 noteId = noteId,
                 itemId = null,
@@ -328,7 +322,7 @@ class RemindScreenTest {
         }
         awaitText(str(R.string.preset_custom))
 
-        composeRule.onNodeWithText(str(R.string.preset_custom)).performClick()
+        robot.onNodeWithText(str(R.string.preset_custom)).performClick()
 
         val dateDialog = ShadowDialog.getLatestDialog()
         assertTrue("choosing custom should open a date picker", dateDialog is DatePickerDialog)
@@ -351,7 +345,7 @@ class RemindScreenTest {
 
         // And confirming that schedules exactly the seeded instant, not "today at 06:07".
         timeDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduler.scheduled.size == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { scheduler.scheduled.size == 1 }
         assertEquals(seedClock.millis(), scheduler.scheduled.single().second)
     }
 
@@ -361,7 +355,7 @@ class RemindScreenTest {
         val noteId = runBlocking { repository.createTextNote("Call Mum") }
         setScreen(noteId)
 
-        composeRule.onNodeWithText(str(R.string.remind_notifications_off)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.remind_notifications_off)).assertIsDisplayed()
     }
 
     @Test
@@ -374,8 +368,8 @@ class RemindScreenTest {
 
         // Act & Assert: the screen should show the shortened one-line warning labels
         // (the old multi-line strings would push presets below the fold at 200dp)
-        composeRule.onNodeWithText("Notifications off · OK to fix").assertIsDisplayed()
-        composeRule.onNodeWithText("Exact alarms off · OK to allow").assertIsDisplayed()
+        robot.onNodeWithText("Notifications off · OK to fix").assertIsDisplayed()
+        robot.onNodeWithText("Exact alarms off · OK to allow").assertIsDisplayed()
     }
 
     @Test
@@ -386,12 +380,12 @@ class RemindScreenTest {
         val noteId = runBlocking { repository.createTextNote("Call Mum") }
         setScreen(noteId)
         awaitText(str(R.string.preset_in_one_hour))
-        composeRule.onNodeWithText(str(R.string.remind_notifications_off)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.remind_exact_alarm_hint)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.remind_notifications_off)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.remind_exact_alarm_hint)).assertIsDisplayed()
 
         // The first warning starts focused, so OK offers to fix it without any
         // navigation. OK on the second warning would open exact-alarm settings.
-        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        robot.pressKey(Key.DirectionCenter)
 
         val started = shadowOf(application).nextStartedActivity
         assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, started?.action)

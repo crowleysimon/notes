@@ -5,22 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -34,6 +18,8 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
+import com.crowleysimon.notes.testing.robots.ComposeRobotHost
+import com.crowleysimon.notes.testing.robots.ListScreenRobot
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.Navigator
 import java.time.Clock
@@ -63,7 +49,8 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 class ListScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val host = ComposeRobotHost()
+    private val robot = ListScreenRobot(host)
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -79,21 +66,12 @@ class ListScreenTest {
     private fun str(id: Int, vararg args: Any) = context.getString(id, *args)
 
     /** A list row is a single merged node whose texts are, in order, its parts. */
-    private fun row(vararg texts: String) = SemanticsMatcher("row $texts") { node ->
-        node.config.getOrNull(SemanticsProperties.Text)?.map { it.text } == texts.toList()
-    }
+    private fun row(vararg texts: String) = robot.row("row $texts", *texts)
 
-    private fun rowWithState(state: String, vararg texts: String) =
-        SemanticsMatcher("row $texts with state $state") { node ->
-            node.config.getOrNull(SemanticsProperties.Text)?.map { it.text } == texts.toList() &&
-                node.config.getOrNull(SemanticsProperties.StateDescription) == state
-        }
+    private fun rowWithState(state: String, vararg texts: String) = robot.rowWithState(state, *texts)
 
     private fun rowWithContentDescription(description: String, vararg texts: String) =
-        SemanticsMatcher("row $texts with contentDescription $description") { node ->
-            node.config.getOrNull(SemanticsProperties.Text)?.map { it.text } == texts.toList() &&
-                node.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(description) == true
-        }
+        robot.rowWithContentDescription(description, *texts)
 
     @Before
     fun setUp() {
@@ -123,7 +101,7 @@ class ListScreenTest {
     private fun setScreen(width: Dp? = null) {
         opened.clear()
         viewModels += viewModel
-        composeRule.setContent {
+        robot.setContent {
             val screen: @Composable () -> Unit = {
                 ListScreen(controller = controller, onOpenNote = { opened += it }, viewModel = viewModel)
             }
@@ -136,8 +114,8 @@ class ListScreenTest {
     }
 
     private fun awaitRow(vararg texts: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodes(row(*texts)).fetchSemanticsNodes().isNotEmpty()
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodes(row(*texts)).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -145,12 +123,12 @@ class ListScreenTest {
     fun `an empty list says so and still offers a way to make the first note`() {
         setScreen()
 
-        composeRule.onNodeWithText(str(R.string.list_empty)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.list_empty)).assertIsDisplayed()
         // ScreenHeader prefixes its subtitle with two spaces, hence "  0".
-        composeRule.onNodeWithText("  0").assertIsDisplayed()
+        robot.onNodeWithText("  0").assertIsDisplayed()
         assertEquals(
             1,
-            composeRule.onAllNodesWithText("  0").fetchSemanticsNodes().size,
+            robot.onAllNodesWithText("  0").fetchSemanticsNodes().size,
         )
     }
 
@@ -160,7 +138,7 @@ class ListScreenTest {
         setScreen()
 
         awaitRow("Call Mum", "about the shed")
-        composeRule.onNode(row("Call Mum", "about the shed")).assertIsDisplayed()
+        robot.onNode(row("Call Mum", "about the shed")).assertIsDisplayed()
     }
 
     @Test
@@ -177,23 +155,23 @@ class ListScreenTest {
         val pinned = str(R.string.cd_pinned)
         awaitRow("Chores", str(R.string.list_progress, 1, 2), "Bins, Dishes")
         awaitRow("Call Mum")
-        composeRule.onNode(rowWithContentDescription(pinned, "Call Mum")).assertIsDisplayed()
+        robot.onNode(rowWithContentDescription(pinned, "Call Mum")).assertIsDisplayed()
         // The pin belongs to the note that was pinned, not to whichever row is on top.
         assertEquals(
             "only the pinned note should carry the pin mark",
             1,
-            composeRule.onAllNodesWithContentDescription(pinned).fetchSemanticsNodes().size,
+            robot.onAllNodesWithContentDescription(pinned).fetchSemanticsNodes().size,
         )
         assertEquals(
             "only the pinned note should draw the pin badge",
             1,
-            composeRule.onAllNodesWithTag("pin-badge", useUnmergedTree = true)
+            robot.onAllNodesWithTag("pin-badge", useUnmergedTree = true)
                 .fetchSemanticsNodes().size,
         )
         assertEquals(
             "the pin must be an icon, not an emoji glyph in the row text",
             0,
-            composeRule.onAllNodesWithText("📌", substring = true).fetchSemanticsNodes().size,
+            robot.onAllNodesWithText("📌", substring = true).fetchSemanticsNodes().size,
         )
     }
 
@@ -207,13 +185,13 @@ class ListScreenTest {
         val upcoming = str(R.string.note_reminder_upcoming)
         awaitRow("Call Mum")
         // The reminder is per row, not once for the screen.
-        composeRule.onNode(rowWithState(upcoming, "Call Mum")).assertIsDisplayed()
-        composeRule.onNode(row("Water plants")).assertIsDisplayed()
+        robot.onNode(rowWithState(upcoming, "Call Mum")).assertIsDisplayed()
+        robot.onNode(row("Water plants")).assertIsDisplayed()
         assertEquals(
             "only the reminded note should carry the reminder state",
             1,
-            composeRule.onAllNodes(
-                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, upcoming),
+            robot.onAllNodes(
+                robot.hasStateDescription(upcoming),
             ).fetchSemanticsNodes().size,
         )
     }
@@ -232,18 +210,18 @@ class ListScreenTest {
         awaitRow("Water plants")
         // The compact list row keeps the overdue cue in its state and tinted
         // bell; the word itself lives on the note screen, where there is room.
-        composeRule.onNode(rowWithState(overdue, "Call Mum")).assertIsDisplayed()
-        composeRule.onNode(rowWithState(upcoming, "Water plants")).assertIsDisplayed()
+        robot.onNode(rowWithState(overdue, "Call Mum")).assertIsDisplayed()
+        robot.onNode(rowWithState(upcoming, "Water plants")).assertIsDisplayed()
         assertEquals(
             "each reminded row should draw its own bell icon",
             2,
-            composeRule.onAllNodesWithContentDescription("Reminder")
+            robot.onAllNodesWithContentDescription("Reminder")
                 .fetchSemanticsNodes().size,
         )
         assertEquals(
             "the bell must be an icon, not an emoji glyph in the row text",
             0,
-            composeRule.onAllNodesWithText("🔔", substring = true).fetchSemanticsNodes().size,
+            robot.onAllNodesWithText("🔔", substring = true).fetchSemanticsNodes().size,
         )
     }
 
@@ -264,32 +242,31 @@ class ListScreenTest {
 
         val progress = str(R.string.list_progress, 0, 2)
         val reminder = str(R.string.common_reminder)
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodes(hasText(title), useUnmergedTree = true)
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodes(robot.hasText(title), useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty() &&
-                composeRule.onAllNodesWithText(progress, useUnmergedTree = true)
+                robot.onAllNodesWithText(progress, useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty() &&
-                composeRule.onAllNodesWithContentDescription(reminder, useUnmergedTree = true)
+                robot.onAllNodesWithContentDescription(reminder, useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
         }
 
-        val titleNode = composeRule.onNode(hasText(title), useUnmergedTree = true)
+        val titleNode = robot.onNode(robot.hasText(title), useUnmergedTree = true)
         val titleBounds = titleNode.getUnclippedBoundsInRoot()
         assertTrue(
             "the title must get the row width instead of a slice beside the badges, " +
                 "but got ${titleBounds.width}",
             titleBounds.width > 120.dp,
         )
-        val layouts = mutableListOf<TextLayoutResult>()
-        titleNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = titleNode.textLayout()
         assertFalse(
             "the title must not be truncated at 200dp",
-            layouts.single().hasVisualOverflow,
+            layout.hasVisualOverflow,
         )
 
-        val progressNode = composeRule.onNodeWithText(progress, useUnmergedTree = true)
+        val progressNode = robot.onNodeWithText(progress, useUnmergedTree = true)
         val progressBounds = progressNode.getUnclippedBoundsInRoot()
-        val bell = composeRule.onNodeWithContentDescription(reminder, useUnmergedTree = true)
+        val bell = robot.onNodeWithContentDescription(reminder, useUnmergedTree = true)
         val bellBounds = bell.getUnclippedBoundsInRoot()
         assertTrue(
             "the checklist count must sit below the title, not beside it",
@@ -313,26 +290,22 @@ class ListScreenTest {
 
         awaitRow(title, snippet)
 
-        val titleLayouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNode(hasText(title, substring = true), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
-        val titleLayout = titleLayouts.single()
+        val titleLayout = robot.onNode(robot.hasText(title, substring = true), useUnmergedTree = true)
+            .textLayout()
         assertTrue("title should overflow at 200dp", titleLayout.hasVisualOverflow)
         assertEquals(
             "an overlong title must use ellipsis overflow, not hard-clip",
             TextOverflow.Ellipsis,
-            titleLayout.layoutInput.overflow,
+            titleLayout.overflow,
         )
 
-        val snippetLayouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNode(hasText(snippet, substring = true), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(snippetLayouts) }
-        val snippetLayout = snippetLayouts.single()
+        val snippetLayout = robot.onNode(robot.hasText(snippet, substring = true), useUnmergedTree = true)
+            .textLayout()
         assertTrue("snippet should overflow at 200dp", snippetLayout.hasVisualOverflow)
         assertEquals(
             "an overlong snippet must use ellipsis overflow, not hard-clip",
             TextOverflow.Ellipsis,
-            snippetLayout.layoutInput.overflow,
+            snippetLayout.overflow,
         )
     }
 
@@ -342,7 +315,7 @@ class ListScreenTest {
         setScreen()
 
         awaitRow("Call Mum")
-        composeRule.onNodeWithText("Call Mum").performClick()
+        robot.onNodeWithText("Call Mum").performClick()
 
         assertEquals(listOf(noteId), opened)
     }

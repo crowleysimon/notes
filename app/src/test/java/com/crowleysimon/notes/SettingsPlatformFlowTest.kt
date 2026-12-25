@@ -9,9 +9,6 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
 import android.view.KeyEvent
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.InMemoryDocumentsProvider
@@ -19,6 +16,8 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.nextStartedIntent
+import com.crowleysimon.notes.testing.robots.MainActivityHost
+import com.crowleysimon.notes.testing.robots.SettingsPlatformRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -62,7 +61,8 @@ class SettingsPlatformFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val host = MainActivityHost()
+    private val robot = SettingsPlatformRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -89,17 +89,17 @@ class SettingsPlatformFlowTest {
             .getSystemService(NotificationManager::class.java)
 
     private fun press(keyCode: Int) {
-        composeRule.activity.dispatchKey(keyCode)
-        composeRule.waitForIdle()
+        robot.activity.dispatchKey(keyCode)
+        robot.waitForIdle()
     }
 
     private fun centre() = press(KeyEvent.KEYCODE_DPAD_CENTER)
 
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun await(text: String) {
-        composeRule.waitUntil(timeoutMillis = 10_000) { onScreen(text) }
+        robot.waitUntil(timeoutMillis = 10_000) { onScreen(text) }
     }
 
     /**
@@ -135,9 +135,9 @@ class SettingsPlatformFlowTest {
     private val started = mutableListOf<Intent>()
 
     private fun collectStarted() {
-        composeRule.activity.nextStartedIntent()?.let { addStarted(it) }
+        robot.activity.nextStartedIntent()?.let { addStarted(it) }
         while (true) {
-            val forResult = shadowOf(composeRule.activity).nextStartedActivityForResult ?: break
+            val forResult = shadowOf(robot.activity).nextStartedActivityForResult ?: break
             addStarted(forResult.intent)
         }
     }
@@ -150,7 +150,7 @@ class SettingsPlatformFlowTest {
 
     /** Waits for an intent with [action] to be started and returns it. */
     private fun awaitStarted(action: String): Intent {
-        composeRule.waitUntil(timeoutMillis = 10_000) {
+        robot.waitUntil(timeoutMillis = 10_000) {
             collectStarted()
             started.any { it.action == action }
         }
@@ -168,14 +168,14 @@ class SettingsPlatformFlowTest {
     fun the_notifications_row_opens_this_apps_notification_settings() {
         openSettings()
         focusRow(2)
-        composeRule.onNodeWithText("Notifications: ", substring = true).assertExists()
+        robot.onNodeWithText("Notifications: ", substring = true).assertExists()
 
         centre()
 
         val intent = awaitStarted(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         assertEquals(
             "it must be this app's own notification settings",
-            composeRule.activity.packageName,
+            robot.activity.packageName,
             intent.getStringExtra(Settings.EXTRA_APP_PACKAGE),
         )
     }
@@ -200,10 +200,10 @@ class SettingsPlatformFlowTest {
 
         shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        composeRule.activityRule.scenario.moveToState(
+        robot.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.CREATED,
         )
-        composeRule.activityRule.scenario.moveToState(
+        robot.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.RESUMED,
         )
 
@@ -224,7 +224,7 @@ class SettingsPlatformFlowTest {
 
         val intent = awaitStarted(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
         assertEquals(
-            "package:${composeRule.activity.packageName}",
+            "package:${robot.activity.packageName}",
             intent.dataString,
         )
     }
@@ -240,10 +240,10 @@ class SettingsPlatformFlowTest {
         await("Exact alarms: Not allowed")
 
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
-        composeRule.activityRule.scenario.moveToState(
+        robot.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.CREATED,
         )
-        composeRule.activityRule.scenario.moveToState(
+        robot.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.RESUMED,
         )
 
@@ -294,22 +294,22 @@ class SettingsPlatformFlowTest {
         focusRow(4)
         val uri = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/tree/folder")
         val oldDocument = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/document/last-good")
-        val provider = InMemoryDocumentsProvider.register(composeRule.activity.contentResolver)
+        val provider = InMemoryDocumentsProvider.register(robot.activity.contentResolver)
         provider.documents[oldDocument] = "last good".toByteArray()
-        shadowOf(composeRule.activity.contentResolver).registerOutputStream(
+        shadowOf(robot.activity.contentResolver).registerOutputStream(
             provider.documentUri(uri),
             provider.output(provider.documentUri(uri)),
         )
 
         centre()
-        shadowOf(composeRule.activity).receiveResult(
+        shadowOf(robot.activity).receiveResult(
             awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
             Activity.RESULT_OK,
             Intent().setData(uri),
         )
 
         await("JSON exported")
-        composeRule.waitUntil(timeoutMillis = 10_000) {
+        robot.waitUntil(timeoutMillis = 10_000) {
             provider.created.singleOrNull()?.let {
                 provider.documents[it.uri]?.decodeToString()?.contains("\"version\": 1") == true
             } == true
@@ -323,13 +323,13 @@ class SettingsPlatformFlowTest {
         openSettings()
         focusRow(4)
         val uri = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/tree/folder")
-        val provider = InMemoryDocumentsProvider.register(composeRule.activity.contentResolver)
+        val provider = InMemoryDocumentsProvider.register(robot.activity.contentResolver)
         val oldDocument = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/document/last-good")
         provider.documents[oldDocument] = "last good".toByteArray()
         provider.creationFailure = SecurityException("Persisted tree grant was not present")
 
         centre()
-        shadowOf(composeRule.activity).receiveResult(
+        shadowOf(robot.activity).receiveResult(
             awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
             Activity.RESULT_OK,
             Intent().setData(uri),
@@ -361,11 +361,11 @@ class SettingsPlatformFlowTest {
         focusRow(4)
         val uri = Uri.parse("content://test/notes.json")
         val written = StringBuilder()
-        shadowOf(composeRule.activity.contentResolver)
+        shadowOf(robot.activity.contentResolver)
             .registerOutputStream(uri, appendingTo(written))
 
         centre()
-        shadowOf(composeRule.activity).receiveResult(
+        shadowOf(robot.activity).receiveResult(
             awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
             Activity.RESULT_CANCELED,
             Intent().setData(uri),
@@ -389,7 +389,7 @@ class SettingsPlatformFlowTest {
     /** Gives any asynchronous effect behind a negative assertion a chance to land. */
     private fun settle() {
         repeat(10) {
-            composeRule.waitForIdle()
+            robot.waitForIdle()
             Thread.sleep(5)
         }
     }
@@ -404,7 +404,7 @@ class SettingsPlatformFlowTest {
     @Test
     fun the_first_launch_asks_for_notification_permission_and_remembers_that_it_did() {
         awaitStarted(REQUEST_PERMISSIONS)
-        composeRule.waitForIdle()
+        robot.waitForIdle()
         collectStarted()
 
         assertEquals(
@@ -436,7 +436,7 @@ class SettingsPlatformFlowTest {
     @Test
     fun a_second_launch_does_not_ask_again() {
         awaitStarted(REQUEST_PERMISSIONS)
-        composeRule.waitForIdle()
+        robot.waitForIdle()
         collectStarted()
         assertEquals(1, started.count { it.action == REQUEST_PERMISSIONS })
         assertTrue(
@@ -447,7 +447,7 @@ class SettingsPlatformFlowTest {
         var askedAgain = false
         ActivityScenario.launch(MainActivity::class.java).use { second ->
             shadowOf(Looper.getMainLooper()).idle()
-            composeRule.waitForIdle()
+            robot.waitForIdle()
             shadowOf(Looper.getMainLooper()).idle()
             second.onActivity { activity ->
                 while (true) {

@@ -3,17 +3,12 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.view.KeyEvent
-import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.dispatchKey
+import com.crowleysimon.notes.testing.robots.MainActivityHost
+import com.crowleysimon.notes.testing.robots.ProcessDeathRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -51,7 +46,8 @@ class ProcessDeathRestoreFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val host = MainActivityHost()
+    private val robot = ProcessDeathRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -68,12 +64,12 @@ class ProcessDeathRestoreFlowTest {
     }
 
     private fun press(keyCode: Int) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKey(keyCode) }
+        robot.waitForIdle()
     }
 
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     /**
      * The editor is only "up" when its own header, its own hint text and its
@@ -81,14 +77,14 @@ class ProcessDeathRestoreFlowTest {
      * "Edit", so the header alone would not separate the two screens.
      */
     private fun assertInEditor() {
-        composeRule.onNodeWithText("Edit").assertExists()
+        robot.onNodeWithText("Edit").assertExists()
         assertTrue(
             "the editor's Save hint must be showing",
             onScreen("Save · changes are kept"),
         )
         assertTrue(
             "the editor must have a text field",
-            composeRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty(),
+            robot.onAllNodes(robot.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty(),
         )
     }
 
@@ -97,22 +93,22 @@ class ProcessDeathRestoreFlowTest {
         val id = runBlocking { repository.createTextNote(STORED_TITLE) }
         runBlocking { delay(10) }
 
-        composeRule.onNodeWithText(STORED_TITLE).performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText(STORED_TITLE).performClick()
+        robot.waitForIdle()
         press(KeyEvent.KEYCODE_CALL)
         assertInEditor()
 
-        composeRule.onNode(hasSetTextAction()).performTextReplacement(TYPED_DRAFT)
-        composeRule.waitForIdle()
+        robot.onNode(robot.hasSetTextAction()).performTextReplacement(TYPED_DRAFT)
+        robot.waitForIdle()
 
-        composeRule.activityRule.scenario.recreate()
-        composeRule.waitForIdle()
+        robot.scenario.recreate()
+        robot.waitForIdle()
 
         // Both halves must be saveable: without the stack the editor never
         // recomposes, and without the draft it comes back showing the stored
         // body.
         assertInEditor()
-        composeRule.onNode(hasSetTextAction()).assertTextEquals(TYPED_DRAFT)
+        robot.onNode(robot.hasSetTextAction()).assertTextEquals(TYPED_DRAFT)
         assertEquals(
             "the draft is still unsaved — the editor was restored, not written",
             STORED_TITLE,
