@@ -3,12 +3,6 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.view.KeyEvent
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.test.ComposeUiTestConfig
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.family.ui.status.FamilyStatusContract
 import com.crowleysimon.notes.data.NotesDatabase
@@ -23,6 +17,8 @@ import com.crowleysimon.notes.status.notesStatusPermissionCheck
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
 import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.nextStartedIntent
+import com.crowleysimon.notes.testing.robots.ActivityRobotHost
+import com.crowleysimon.notes.testing.robots.SettingsStatusRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -30,7 +26,6 @@ import java.time.Duration as JavaDuration
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.inject.Inject
-import kotlin.time.Duration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -70,9 +65,8 @@ class SettingsAndStatusFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>(
-        ComposeUiTestConfig(inputMode = InputMode.Keyboard, testTimeout = Duration.INFINITE),
-    )
+    val host = ActivityRobotHost.keyboardWithInfiniteTimeout<MainActivity>()
+    private val robot = SettingsStatusRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -109,22 +103,22 @@ class SettingsAndStatusFlowTest {
     }
 
     private fun press(keyCode: Int) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKey(keyCode) }
+        robot.waitForIdle()
     }
 
     private fun pressBack() {
-        composeRule.activityRule.scenario.onActivity {
+        robot.scenario.onActivity {
             it.onBackPressedDispatcher.onBackPressed()
         }
-        composeRule.waitForIdle()
+        robot.waitForIdle()
     }
 
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun awaitText(text: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
+        robot.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
     }
 
     private fun openSettings() {
@@ -157,8 +151,8 @@ class SettingsAndStatusFlowTest {
         awaitText("Hint bar: Off")
 
         // Recreate the activity and verify both settings survive on screen and in DataStore.
-        composeRule.activityRule.scenario.recreate()
-        composeRule.waitForIdle()
+        robot.scenario.recreate()
+        robot.waitForIdle()
 
         awaitText("Theme: Dark")
         awaitText("Hint bar: Off")
@@ -168,9 +162,9 @@ class SettingsAndStatusFlowTest {
         // Returning to ListScreen with Hint bar: Off must hide the bottom hint bar labels.
         pressBack()
         awaitText("No notes yet")
-        composeRule.onNodeWithText("New").assertDoesNotExist()
-        composeRule.onNodeWithText("Find").assertDoesNotExist()
-        composeRule.onNodeWithText("More").assertDoesNotExist()
+        robot.onNodeWithText("New").assertDoesNotExist()
+        robot.onNodeWithText("Find").assertDoesNotExist()
+        robot.onNodeWithText("More").assertDoesNotExist()
     }
 
     @Test
@@ -184,10 +178,10 @@ class SettingsAndStatusFlowTest {
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
 
-        composeRule.onNodeWithText("Theme: System").assertIsDisplayed()
+        robot.onNodeWithText("Theme: System").assertIsDisplayed()
         assertNull(
             "horizontal keys on Notifications must not launch a system settings intent",
-            composeRule.activity.nextStartedIntent(),
+            robot.activity.nextStartedIntent(),
         )
     }
 
@@ -205,11 +199,11 @@ class SettingsAndStatusFlowTest {
         // Row 0 is Apache License 2.0.
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         awaitText("Apache License")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Full text") }
+        robot.waitUntil(timeoutMillis = 5_000) { !onScreen("Full text") }
 
         // Recreate at depth 3 (List -> Settings -> Licences -> LicenceText).
-        composeRule.activityRule.scenario.recreate()
-        composeRule.waitForIdle()
+        robot.scenario.recreate()
+        robot.waitForIdle()
         awaitText("Apache License")
 
         // Unwind one level at a time back to List.
@@ -239,7 +233,7 @@ class SettingsAndStatusFlowTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
 
         val app = ApplicationProvider.getApplicationContext<Application>()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitUntil(timeoutMillis = 5_000) {
             NotesStatusStore.read(app) != null
         }
 
@@ -271,7 +265,7 @@ class SettingsAndStatusFlowTest {
         repeat(4) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
         press(KeyEvent.KEYCODE_DPAD_CENTER)
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitUntil(timeoutMillis = 5_000) {
             NotesStatusStore.read(app) == null
         }
         provider.query(

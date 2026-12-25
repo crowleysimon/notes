@@ -3,16 +3,6 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.view.KeyEvent
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.test.ComposeUiTestConfig
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
@@ -20,11 +10,12 @@ import com.crowleysimon.notes.testing.GrantPostNotificationsRule
 import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.dispatchKeyDown
 import com.crowleysimon.notes.testing.dispatchKeyUp
+import com.crowleysimon.notes.testing.robots.EditFindEdgeCasesRobot
+import com.crowleysimon.notes.testing.robots.ActivityRobotHost
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import javax.inject.Inject
-import kotlin.time.Duration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -58,9 +49,8 @@ class EditAndFindEdgeCasesFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>(
-        ComposeUiTestConfig(inputMode = InputMode.Keyboard, testTimeout = Duration.INFINITE),
-    )
+    val host = ActivityRobotHost.keyboardWithInfiniteTimeout<MainActivity>()
+    private val robot = EditFindEdgeCasesRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -77,31 +67,31 @@ class EditAndFindEdgeCasesFlowTest {
     }
 
     private fun press(keyCode: Int, repeatCount: Int = 0) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode, repeatCount) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKey(keyCode, repeatCount) }
+        robot.waitForIdle()
     }
 
     private fun held(keyCode: Int, repeats: Int = 3) {
         for (repeat in 0..repeats) {
-            composeRule.runOnUiThread { composeRule.activity.dispatchKeyDown(keyCode, repeat) }
-            composeRule.waitForIdle()
+            robot.runOnUiThread { robot.activity.dispatchKeyDown(keyCode, repeat) }
+            robot.waitForIdle()
         }
-        composeRule.runOnUiThread { composeRule.activity.dispatchKeyUp(keyCode, repeats) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKeyUp(keyCode, repeats) }
+        robot.waitForIdle()
     }
 
     private fun pressBack() {
-        composeRule.activityRule.scenario.onActivity {
+        robot.scenario.onActivity {
             it.onBackPressedDispatcher.onBackPressed()
         }
-        composeRule.waitForIdle()
+        robot.waitForIdle()
     }
 
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun awaitText(text: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
+        robot.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
     }
 
     @Test
@@ -118,13 +108,13 @@ class EditAndFindEdgeCasesFlowTest {
         held(KeyEvent.KEYCODE_2, repeats = 3)
         press(KeyEvent.KEYCODE_6)
 
-        composeRule.onNode(hasSetTextAction()).assertTextEquals("2026")
+        robot.onNode(robot.hasSetTextAction()).assertTextEquals("2026")
 
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
 
         awaitText("2026")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
+        robot.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
         val notes = runBlocking { repository.observeNotes().first() }
         assertEquals(1, notes.size)
         assertEquals("2026", notes.single().title)
@@ -146,12 +136,12 @@ class EditAndFindEdgeCasesFlowTest {
 
         // Literal digit entry only lands when the text field has focus again.
         press(KeyEvent.KEYCODE_9)
-        composeRule.onNode(hasSetTextAction()).assertTextEquals("Hello9")
+        robot.onNode(robot.hasSetTextAction()).assertTextEquals("Hello9")
 
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
+        robot.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
         assertEquals("Hello9", runBlocking { repository.getNote(id) }!!.note.body)
     }
 
@@ -165,8 +155,8 @@ class EditAndFindEdgeCasesFlowTest {
         press(KeyEvent.KEYCODE_CALL)
         awaitText("Save · changes are kept")
 
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("Unsaved edits")
-        composeRule.waitForIdle()
+        robot.onNode(robot.hasSetTextAction()).performTextReplacement("Unsaved edits")
+        robot.waitForIdle()
 
         // Delete the note underneath the open editor.
         runBlocking { repository.deleteNote(id) }
@@ -176,8 +166,8 @@ class EditAndFindEdgeCasesFlowTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
 
         awaitText("Save failed — note not found")
-        composeRule.onNodeWithTag("edit-save-error").assertIsDisplayed()
-        composeRule.onNode(hasSetTextAction()).assertTextEquals("Unsaved edits")
+        robot.onNodeWithTag("edit-save-error").assertIsDisplayed()
+        robot.onNode(robot.hasSetTextAction()).assertTextEquals("Unsaved edits")
 
         // Back is now the explicit discard and closes the editor.
         pressBack()
@@ -205,7 +195,7 @@ class EditAndFindEdgeCasesFlowTest {
         press(KeyEvent.KEYCODE_6)
 
         awaitText("Invoice 2026")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Shopping list") }
+        robot.waitUntil(timeoutMillis = 5_000) { !onScreen("Shopping list") }
 
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -223,8 +213,8 @@ class EditAndFindEdgeCasesFlowTest {
         press(KeyEvent.KEYCODE_POUND)
         awaitText("Find: ")
 
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("100")
-        composeRule.waitForIdle()
+        robot.onNode(robot.hasSetTextAction()).performTextReplacement("100")
+        robot.waitForIdle()
         awaitText("100% done")
         awaitText("1000 items")
 
@@ -233,14 +223,14 @@ class EditAndFindEdgeCasesFlowTest {
         press(KeyEvent.KEYCODE_DPAD_UP)
 
         // Refine to "100%": `%` must match literally, not as a SQL LIKE wildcard.
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("100%")
-        composeRule.waitForIdle()
+        robot.onNode(robot.hasSetTextAction()).performTextReplacement("100%")
+        robot.waitForIdle()
         awaitText("100% done")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("1000 items") }
+        robot.waitUntil(timeoutMillis = 5_000) { !onScreen("1000 items") }
 
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         awaitText("Finished milestone")
-        composeRule.onNodeWithText("Pending backlog", substring = true).assertDoesNotExist()
+        robot.onNodeWithText("Pending backlog", substring = true).assertDoesNotExist()
     }
 }

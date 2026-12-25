@@ -2,16 +2,6 @@ package com.crowleysimon.notes.ui.screens.more
 
 import android.content.Context
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -21,6 +11,8 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
+import com.crowleysimon.notes.testing.robots.ComposeRobotHost
+import com.crowleysimon.notes.testing.robots.MoreScreenRobot
 import com.crowleysimon.notes.ui.nav.MoreContext
 import java.time.Clock
 import java.time.Instant
@@ -45,7 +37,8 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class MoreScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val host = ComposeRobotHost()
+    private val robot = MoreScreenRobot(host)
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -95,7 +88,7 @@ class MoreScreenTest {
         openedNotes.clear()
         openedEdits.clear()
         viewModels += viewModel
-        composeRule.setContent {
+        robot.setContent {
             MoreScreen(
                 context = if (noteId == null) {
                     MoreContext.ListContext
@@ -114,8 +107,8 @@ class MoreScreenTest {
     }
 
     private fun awaitText(text: String, substring: Boolean = false) {
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText(text, substring = substring)
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodesWithText(text, substring = substring)
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -124,12 +117,12 @@ class MoreScreenTest {
     fun `the list menu offers new note, new checklist and settings`() {
         setScreen()
 
-        composeRule.onNodeWithText(str(R.string.title_more)).assertIsDisplayed()
-        composeRule.onNodeWithText("1 ${str(R.string.more_new_text_note)}").assertIsDisplayed()
-        composeRule.onNodeWithText("2 ${str(R.string.more_new_checklist)}").assertIsDisplayed()
-        composeRule.onNodeWithText("3 ${str(R.string.title_settings)}").assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.title_more)).assertIsDisplayed()
+        robot.onNodeWithText("1 ${str(R.string.more_new_text_note)}").assertIsDisplayed()
+        robot.onNodeWithText("2 ${str(R.string.more_new_checklist)}").assertIsDisplayed()
+        robot.onNodeWithText("3 ${str(R.string.title_settings)}").assertIsDisplayed()
         // Nothing note-specific belongs in the list menu.
-        composeRule.onNodeWithText(str(R.string.more_delete_note), substring = true)
+        robot.onNodeWithText(str(R.string.more_delete_note), substring = true)
             .assertDoesNotExist()
     }
 
@@ -137,9 +130,9 @@ class MoreScreenTest {
     fun `choosing a new checklist creates it and opens it`() {
         setScreen()
 
-        composeRule.onNodeWithText("2 ${str(R.string.more_new_checklist)}").performClick()
+        robot.onNodeWithText("2 ${str(R.string.more_new_checklist)}").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { openedNotes.size == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { openedNotes.size == 1 }
         assertEquals(1, closed)
         val created = runBlocking { repository.observeNotes().first() }.single()
         assertEquals(listOf(created.id), openedNotes)
@@ -149,7 +142,7 @@ class MoreScreenTest {
     fun `choosing settings closes the menu and opens settings`() {
         setScreen()
 
-        composeRule.onNodeWithText("3 ${str(R.string.title_settings)}").performClick()
+        robot.onNodeWithText("3 ${str(R.string.title_settings)}").performClick()
 
         assertEquals(1, closed)
         assertEquals(1, openedSettings)
@@ -161,13 +154,13 @@ class MoreScreenTest {
         setScreen(noteId)
 
         awaitText(str(R.string.more_turn_into_checklist), substring = true)
-        composeRule.onNodeWithText(str(R.string.more_edit_note), substring = true)
+        robot.onNodeWithText(str(R.string.more_edit_note), substring = true)
             .assertIsDisplayed()
         // Editing a checklist edits its title, not its body.
-        composeRule.onNodeWithText(str(R.string.more_edit_title), substring = true)
+        robot.onNodeWithText(str(R.string.more_edit_title), substring = true)
             .assertDoesNotExist()
         // No item is focused from the note screen, so the item rows are absent.
-        composeRule.onNodeWithText(str(R.string.more_delete_item), substring = true)
+        robot.onNodeWithText(str(R.string.more_delete_item), substring = true)
             .assertDoesNotExist()
     }
 
@@ -179,12 +172,12 @@ class MoreScreenTest {
         setScreen(listId, itemId)
 
         awaitText(str(R.string.more_edit_item), substring = true)
-        composeRule.onNodeWithText(str(R.string.more_delete_item), substring = true)
+        robot.onNodeWithText(str(R.string.more_delete_item), substring = true)
             .assertIsDisplayed()
         // The note is a checklist already, so there is no convert row.
-        composeRule.onNodeWithText(str(R.string.more_turn_into_checklist), substring = true)
+        robot.onNodeWithText(str(R.string.more_turn_into_checklist), substring = true)
             .assertDoesNotExist()
-        composeRule.onNodeWithText(str(R.string.more_edit_title), substring = true)
+        robot.onNodeWithText(str(R.string.more_edit_title), substring = true)
             .assertIsDisplayed()
     }
 
@@ -195,7 +188,7 @@ class MoreScreenTest {
         setScreen(noteId)
 
         awaitText(str(R.string.more_unpin), substring = true)
-        composeRule.onNodeWithText(" " + str(R.string.more_pin), substring = true)
+        robot.onNodeWithText(" " + str(R.string.more_pin), substring = true)
             .assertDoesNotExist()
     }
 
@@ -205,18 +198,18 @@ class MoreScreenTest {
         setScreen(noteId)
         awaitText(str(R.string.more_delete_note), substring = true)
 
-        composeRule.onNodeWithText(str(R.string.more_delete_note), substring = true)
+        robot.onNodeWithText(str(R.string.more_delete_note), substring = true)
             .performClick()
 
-        composeRule.onNodeWithText(str(R.string.delete_note_title)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.delete_note_message)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.delete_note_title)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.delete_note_message)).assertIsDisplayed()
         // Nothing is deleted until the dialog is confirmed.
         assertEquals(1, runBlocking { repository.observeNotes().first() }.size)
 
-        composeRule.onNodeWithText(str(R.string.common_delete)).performClick()
+        robot.onNodeWithText(str(R.string.common_delete)).performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { deleted == 1 }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitUntil(timeoutMillis = 5_000) { deleted == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) {
             runBlocking { repository.observeNotes().first() }.isEmpty()
         }
     }
@@ -226,14 +219,14 @@ class MoreScreenTest {
         val noteId = runBlocking { repository.createTextNote("Call Mum") }
         setScreen(noteId)
         awaitText(str(R.string.more_delete_note), substring = true)
-        composeRule.onNodeWithText(str(R.string.more_delete_note), substring = true)
+        robot.onNodeWithText(str(R.string.more_delete_note), substring = true)
             .performClick()
-        composeRule.onNodeWithText(str(R.string.delete_note_title)).assertIsDisplayed()
+        robot.onNodeWithText(str(R.string.delete_note_title)).assertIsDisplayed()
 
-        composeRule.onNode(hasText(str(R.string.common_cancel)) and isEnabled()).performClick()
+        robot.onNode(robot.hasText(str(R.string.common_cancel)) and robot.isEnabled()).performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText(str(R.string.delete_note_title))
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodesWithText(str(R.string.delete_note_title))
                 .fetchSemanticsNodes().isEmpty()
         }
         assertEquals(0, deleted)
@@ -244,10 +237,10 @@ class MoreScreenTest {
     fun `moving down puts the focus on the next row`() {
         setScreen()
 
-        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
-        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        robot.pressKey(Key.DirectionDown)
+        robot.pressKey(Key.DirectionCenter)
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { openedNotes.size == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { openedNotes.size == 1 }
         assertEquals(1, closed)
     }
 }

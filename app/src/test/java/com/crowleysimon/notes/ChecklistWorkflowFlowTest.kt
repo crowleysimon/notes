@@ -4,17 +4,6 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.Application
 import android.view.KeyEvent
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.test.ComposeUiTestConfig
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
@@ -24,6 +13,8 @@ import com.crowleysimon.notes.testing.GrantPostNotificationsRule
 import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.dispatchKeyDown
 import com.crowleysimon.notes.testing.dispatchKeyUp
+import com.crowleysimon.notes.testing.robots.ChecklistWorkflowRobot
+import com.crowleysimon.notes.testing.robots.ActivityRobotHost
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -31,7 +22,6 @@ import java.time.Duration as JavaDuration
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.inject.Inject
-import kotlin.time.Duration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -66,9 +56,8 @@ class ChecklistWorkflowFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>(
-        ComposeUiTestConfig(inputMode = InputMode.Keyboard, testTimeout = Duration.INFINITE),
-    )
+    val host = ActivityRobotHost.keyboardWithInfiniteTimeout<MainActivity>()
+    private val robot = ChecklistWorkflowRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -94,31 +83,31 @@ class ChecklistWorkflowFlowTest {
     }
 
     private fun press(keyCode: Int, repeatCount: Int = 0) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode, repeatCount) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKey(keyCode, repeatCount) }
+        robot.waitForIdle()
     }
 
     private fun held(keyCode: Int, repeats: Int = 3) {
         for (repeat in 0..repeats) {
-            composeRule.runOnUiThread { composeRule.activity.dispatchKeyDown(keyCode, repeat) }
-            composeRule.waitForIdle()
+            robot.runOnUiThread { robot.activity.dispatchKeyDown(keyCode, repeat) }
+            robot.waitForIdle()
         }
-        composeRule.runOnUiThread { composeRule.activity.dispatchKeyUp(keyCode, repeats) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKeyUp(keyCode, repeats) }
+        robot.waitForIdle()
     }
 
     private fun pressBack() {
-        composeRule.activityRule.scenario.onActivity {
+        robot.scenario.onActivity {
             it.onBackPressedDispatcher.onBackPressed()
         }
-        composeRule.waitForIdle()
+        robot.waitForIdle()
     }
 
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun awaitText(text: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
+        robot.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
     }
 
     private fun scheduledAlarmsCount(): Int {
@@ -151,7 +140,7 @@ class ChecklistWorkflowFlowTest {
         press(KeyEvent.KEYCODE_2)
 
         // Back on the note screen; wait for Room to persist pinned = false.
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitUntil(timeoutMillis = 5_000) {
             runBlocking { repository.getNote(secondId)?.note?.pinned == false }
         }
         assertFalse(runBlocking { repository.getNote(secondId) }!!.note.pinned)
@@ -183,8 +172,8 @@ class ChecklistWorkflowFlowTest {
         press(KeyEvent.KEYCODE_5)
 
         awaitText("Save · changes are kept")
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("Weekly shop")
-        composeRule.waitForIdle()
+        robot.onNode(robot.hasSetTextAction()).performTextReplacement("Weekly shop")
+        robot.waitForIdle()
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
 
@@ -197,7 +186,7 @@ class ChecklistWorkflowFlowTest {
 
         pressBack()
         awaitText("Notes")
-        composeRule.onNodeWithText("Weekly shop").assertIsDisplayed()
+        robot.onNodeWithText("Weekly shop").assertIsDisplayed()
     }
 
     @Test
@@ -235,17 +224,17 @@ class ChecklistWorkflowFlowTest {
         awaitText("Delete item?")
 
         // Cancelling first must leave both items and both alarms untouched.
-        composeRule.onNode(hasText("Cancel") and isEnabled()).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Delete item?") }
+        robot.onNode(robot.hasText("Cancel") and robot.isEnabled()).performClick()
+        robot.waitUntil(timeoutMillis = 5_000) { !onScreen("Delete item?") }
         assertEquals(2, runBlocking { repository.getNote(checklistId)!!.activeItems.size })
         assertEquals(2, scheduledAlarmsCount())
 
         // Re-open Delete item and confirm.
         press(KeyEvent.KEYCODE_3)
         awaitText("Delete item?")
-        composeRule.onNodeWithText("Delete").performClick()
+        robot.onNodeWithText("Delete").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitUntil(timeoutMillis = 5_000) {
             !onScreen("[ ] Second task") && onScreen("  0/1")
         }
         val remaining = runBlocking { repository.getNote(checklistId)!!.activeItems }
@@ -299,7 +288,7 @@ class ChecklistWorkflowFlowTest {
         // held OK did not stack multiple Edit screens.
         pressBack()
         awaitText("Line two body")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
+        robot.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
     }
 
     private companion object {

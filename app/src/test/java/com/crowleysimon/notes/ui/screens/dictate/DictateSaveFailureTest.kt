@@ -4,19 +4,8 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.ComposeUiTestConfig
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -27,8 +16,9 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
-import androidx.lifecycle.SavedStateHandle
 import com.crowleysimon.notes.testing.FakeVoiceCapture
+import com.crowleysimon.notes.testing.robots.ActivityRobotHost
+import com.crowleysimon.notes.testing.robots.DictateSaveFailureRobot
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -56,9 +46,8 @@ import org.robolectric.Shadows.shadowOf
 @RunWith(RobolectricTestRunner::class)
 class DictateSaveFailureTest {
     @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>(
-        ComposeUiTestConfig(inputMode = InputMode.Keyboard),
-    )
+    val host = ActivityRobotHost.keyboard<ComponentActivity>()
+    private val robot = DictateSaveFailureRobot(host)
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -98,7 +87,7 @@ class DictateSaveFailureTest {
     }
 
     private fun setScreen() {
-        composeRule.setContent {
+        robot.setContent {
             DictateScreen(
                 appendToNoteId = null,
                 onDone = {},
@@ -110,28 +99,28 @@ class DictateSaveFailureTest {
     }
 
     private fun speak(text: String) {
-        composeRule.runOnIdle { voice.emit(text) }
-        composeRule.waitForIdle()
+        robot.runOnIdle { voice.emit(text) }
+        robot.waitForIdle()
     }
 
     private fun stopAndSave(appendToNoteId: String? = null) {
-        composeRule.runOnIdle { viewModel.stopAndSave(appendToNoteId) }
-        composeRule.waitForIdle()
+        robot.runOnIdle { viewModel.stopAndSave(appendToNoteId) }
+        robot.waitForIdle()
     }
 
     private fun pressBack() {
-        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.onBackPressedDispatcher.onBackPressed() }
+        robot.waitForIdle()
     }
 
     private fun awaitSaveFailed(timeoutMillis: Long = 10_000) {
         try {
-            composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            robot.waitUntil(timeoutMillis = timeoutMillis) {
                 org.robolectric.shadows.ShadowLooper.idleMainLooper()
                 viewModel.mode.value is CaptureMode.SaveFailed &&
-                    composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+                    robot.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.waitForIdle()
+            robot.waitForIdle()
         } catch (error: Throwable) {
             throw AssertionError("Expected SaveFailed/Retry, actual mode was ${viewModel.mode.value}", error)
         }
@@ -145,18 +134,18 @@ class DictateSaveFailureTest {
         stopAndSave()
 
         assertTrue("save should begin, was ${viewModel.mode.value}", viewModel.mode.value is CaptureMode.Saving)
-        composeRule.onNodeWithText(context.getString(R.string.dictate_saving)).assertIsDisplayed()
+        robot.onNodeWithText(context.getString(R.string.dictate_saving)).assertIsDisplayed()
 
         // The five-second watchdog is the only thing that fires here: the fake
         // DAO never returns, so without it the mode would stay Saving forever.
-        composeRule.waitUntil(timeoutMillis = 8_000) {
-            composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+        robot.waitUntil(timeoutMillis = 8_000) {
+            robot.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.waitForIdle()
+        robot.waitForIdle()
 
         assertFalse("the watchdog must move off Saving", viewModel.mode.value is CaptureMode.Saving)
-        composeRule.onNodeWithText("Retry").assertIsDisplayed()
-        composeRule.onNodeWithText("Discard").assertIsDisplayed()
+        robot.onNodeWithText("Retry").assertIsDisplayed()
+        robot.onNodeWithText("Discard").assertIsDisplayed()
 
         // Back may not hide an unsettled write that can still commit.
         pressBack()
@@ -174,8 +163,8 @@ class DictateSaveFailureTest {
         awaitSaveFailed()
 
         assertFalse(viewModel.mode.value is CaptureMode.Saving)
-        composeRule.onNodeWithText("Retry").assertIsDisplayed()
-        composeRule.onNodeWithText("Discard").assertIsDisplayed()
+        robot.onNodeWithText("Retry").assertIsDisplayed()
+        robot.onNodeWithText("Discard").assertIsDisplayed()
     }
 
     @Test
@@ -188,13 +177,13 @@ class DictateSaveFailureTest {
 
         // Retry is the default, but Discard must be visibly its own action and
         // not a label lost on the primary container (1.24:1 in the dark scheme).
-        composeRule.onNodeWithText("Retry").assertIsSelected()
-        composeRule.onNodeWithText("Discard").assertIsNotSelected()
+        robot.onNodeWithText("Retry").assertIsSelected()
+        robot.onNodeWithText("Discard").assertIsNotSelected()
 
-        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+        robot.pressKey(Key.DirectionRight)
 
-        composeRule.onNodeWithText("Retry").assertIsNotSelected()
-        composeRule.onNodeWithText("Discard").assertIsSelected()
+        robot.onNodeWithText("Retry").assertIsNotSelected()
+        robot.onNodeWithText("Discard").assertIsSelected()
     }
 
     @Test
@@ -205,9 +194,9 @@ class DictateSaveFailureTest {
         stopAndSave()
         awaitSaveFailed()
 
-        composeRule.onNodeWithText("Retry").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText(context.getString(R.string.dictate_saved))
+        robot.onNodeWithText("Retry").performClick()
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodesWithText(context.getString(R.string.dictate_saved))
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -224,7 +213,7 @@ class DictateSaveFailureTest {
         stopAndSave()
         awaitSaveFailed()
 
-        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        robot.onNodeWithText("Retry").assertIsDisplayed()
 
         pressBack()
 
@@ -243,11 +232,11 @@ class DictateSaveFailureTest {
         // The write runs off the main dispatcher, so the failed-save row can
         // arrive after stopAndSave's waitForIdle returns. Wait until the action
         // is actually queryable before clicking it.
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Discard").fetchSemanticsNodes().isNotEmpty()
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onAllNodesWithText("Discard").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Discard").performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("Discard").performClick()
+        robot.waitForIdle()
 
         assertEquals(1, backPresses)
         assertTrue(viewModel.mode.value is CaptureMode.Listening)
@@ -259,14 +248,14 @@ class DictateSaveFailureTest {
         val openedId = java.util.concurrent.atomic.AtomicReference<String?>(null)
         setScreen()
         speak("Typed fallback")
-        composeRule.runOnIdle { viewModel.createTypedNote { openedId.set(it) } }
+        robot.runOnIdle { viewModel.createTypedNote { openedId.set(it) } }
         awaitSaveFailed()
 
         assertTrue("throwing createTypedNote must land on SaveFailed", viewModel.mode.value is CaptureMode.SaveFailed)
-        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        robot.onNodeWithText("Retry").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Retry").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.onNodeWithText("Retry").performClick()
+        robot.waitUntil(timeoutMillis = 5_000) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
             openedId.get() != null
         }
@@ -281,14 +270,14 @@ class DictateSaveFailureTest {
     fun `a hung typed note fallback leaves Saving after the watchdog and Back waits for reconciliation`() {
         dao.writes = WriteBehaviour.Hang
         setScreen()
-        composeRule.runOnIdle { viewModel.createTypedNote { } }
-        composeRule.waitForIdle()
+        robot.runOnIdle { viewModel.createTypedNote { } }
+        robot.waitForIdle()
 
         assertTrue("save should begin, was ${viewModel.mode.value}", viewModel.mode.value is CaptureMode.Saving)
-        composeRule.waitUntil(timeoutMillis = 8_000) {
-            composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+        robot.waitUntil(timeoutMillis = 8_000) {
+            robot.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.waitForIdle()
+        robot.waitForIdle()
 
         assertTrue(viewModel.mode.value is CaptureMode.SaveFailed)
         pressBack()
@@ -310,7 +299,7 @@ class DictateSaveFailureTest {
         assertTrue(repositoryNotesCount() == 0)
 
         gate.complete(Unit)
-        composeRule.waitUntil(timeoutMillis = 2_000) {
+        robot.waitUntil(timeoutMillis = 2_000) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
             viewModel.mode.value is CaptureMode.Saved
         }
@@ -329,14 +318,14 @@ class DictateSaveFailureTest {
         awaitSaveFailed()
         assertTrue((viewModel.mode.value as CaptureMode.SaveFailed).reconciling)
 
-        composeRule.onNodeWithText("Discard").performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("Discard").performClick()
+        robot.waitForIdle()
         assertEquals(0, backPresses)
         // Retry must remain single-flight while the uncertain append is unresolved.
         viewModel.retrySave()
         assertTrue(repositoryNotesCount() == 1)
         gate.complete(Unit)
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitUntil(timeoutMillis = 5_000) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
             viewModel.mode.value is CaptureMode.Saved
         }
@@ -357,11 +346,11 @@ class DictateSaveFailureTest {
         speak("not committed")
         stopAndSave(note)
         awaitSaveFailed()
-        composeRule.onNodeWithText("Discard").performClick()
-        composeRule.waitForIdle()
+        robot.onNodeWithText("Discard").performClick()
+        robot.waitForIdle()
         assertEquals(0, backPresses)
         gate.complete(Unit)
-        composeRule.waitUntil(timeoutMillis = 5_000) { backPresses == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { backPresses == 1 }
         assertTrue(viewModel.mode.value is CaptureMode.Listening)
         assertEquals(0, repositoryItemCount(note))
     }
@@ -378,7 +367,7 @@ class DictateSaveFailureTest {
         pressBack()
         assertEquals(0, backPresses)
         gate.complete(Unit)
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitUntil(timeoutMillis = 5_000) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
             viewModel.mode.value is CaptureMode.Saved
         }
@@ -402,7 +391,7 @@ class DictateSaveFailureTest {
         pressBack()
         assertEquals(0, backPresses)
         gate.complete(Unit)
-        composeRule.waitUntil(timeoutMillis = 5_000) { backPresses == 1 }
+        robot.waitUntil(timeoutMillis = 5_000) { backPresses == 1 }
 
         val failed = viewModel.mode.value as CaptureMode.SaveFailed
         assertEquals("Draft retained after Back", failed.text)

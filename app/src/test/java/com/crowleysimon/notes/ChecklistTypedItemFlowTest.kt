@@ -4,26 +4,17 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.view.KeyEvent
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.test.ComposeUiTestConfig
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.isDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
 import com.crowleysimon.notes.testing.dispatchKey
+import com.crowleysimon.notes.testing.robots.ChecklistFlowRobot
+import com.crowleysimon.notes.testing.robots.ActivityRobotHost
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import javax.inject.Inject
-import kotlin.time.Duration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -57,9 +48,8 @@ class ChecklistTypedItemFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>(
-        ComposeUiTestConfig(inputMode = InputMode.Keyboard, testTimeout = Duration.INFINITE),
-    )
+    val host = ActivityRobotHost.keyboardWithInfiniteTimeout<MainActivity>()
+    private val robot = ChecklistFlowRobot(host)
 
     @Inject
     lateinit var repository: NotesRepository
@@ -76,15 +66,15 @@ class ChecklistTypedItemFlowTest {
     }
 
     private fun press(keyCode: Int) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode) }
-        composeRule.waitForIdle()
+        robot.runOnUiThread { robot.activity.dispatchKey(keyCode) }
+        robot.waitForIdle()
     }
 
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun onScreenField(): Boolean =
-        composeRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
+        robot.onAllNodes(robot.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
 
     private fun notes() = runBlocking { repository.observeNotes().first() }
 
@@ -97,9 +87,9 @@ class ChecklistTypedItemFlowTest {
         val listCountBefore = notes().size
         assertEquals("the seed is one list row", 1, listCountBefore)
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Chores") }
-        composeRule.onNodeWithText("Chores").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("[ ] Bins") }
+        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Chores") }
+        robot.onNodeWithText("Chores").performClick()
+        robot.waitUntil(timeoutMillis = 5_000) { onScreen("[ ] Bins") }
 
         // Denied before Call is chosen, so the capture screen requests the
         // microphone and then falls back to the typed path.
@@ -109,35 +99,35 @@ class ChecklistTypedItemFlowTest {
         press(KeyEvent.KEYCODE_CALL)
 
         var requestCode = -1
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            val started = shadowOf(composeRule.activity).nextStartedActivityForResult
+        robot.waitUntil(timeoutMillis = 5_000) {
+            val started = shadowOf(robot.activity).nextStartedActivityForResult
             if (started != null) requestCode = started.requestCode
             started?.intent?.action == REQUEST_PERMISSIONS
         }
-        composeRule.runOnUiThread {
-            composeRule.activity.onRequestPermissionsResult(
+        robot.runOnUiThread {
+            robot.activity.onRequestPermissionsResult(
                 requestCode,
                 arrayOf(Manifest.permission.RECORD_AUDIO),
                 intArrayOf(PackageManager.PERMISSION_DENIED),
             )
         }
-        composeRule.waitForIdle()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        robot.waitForIdle()
+        robot.waitUntil(timeoutMillis = 5_000) {
             onScreen("Microphone permission needed.")
         }
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Type instead") }
+        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Type instead") }
 
-        composeRule.onAllNodesWithText("Type instead")[0].performClick()
+        robot.onAllNodesWithText("Type instead")[0].performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreenField() }
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Edit item") }
-        composeRule.onNodeWithText("Edit item").assertIsDisplayed()
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("typeditem")
-        composeRule.onNodeWithText("Save").performClick()
+        robot.waitUntil(timeoutMillis = 5_000) { onScreenField() }
+        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Edit item") }
+        robot.onNodeWithText("Edit item").assertIsDisplayed()
+        robot.onNode(robot.hasSetTextAction()).performTextReplacement("typeditem")
+        robot.onNodeWithText("Save").performClick()
 
         // Save closes the item editor; the item must have landed in the
         // checklist, not in a new note beside it.
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreenField() }
+        robot.waitUntil(timeoutMillis = 5_000) { !onScreenField() }
 
         val stored = runBlocking { repository.getNote(checklistId) }
         assertNotNull("the checklist must still exist", stored)
@@ -153,10 +143,10 @@ class ChecklistTypedItemFlowTest {
         assertEquals(4, list.single().itemCount)
         // ScreenHeader prefixes its subtitle with two spaces. Target that
         // exact text so the off-screen list row's "0/4" cannot match instead.
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onNodeWithText("  0/4").isDisplayed()
+        robot.waitUntil(timeoutMillis = 5_000) {
+            robot.onNodeWithText("  0/4").isDisplayed()
         }
-        composeRule.onNodeWithText("  0/4").assertIsDisplayed()
+        robot.onNodeWithText("  0/4").assertIsDisplayed()
     }
 
     private companion object {
