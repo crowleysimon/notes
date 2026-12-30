@@ -1,26 +1,29 @@
 package com.crowleysimon.notes.ui.components
 
+import com.crowleysimon.family.ui.components.DpadList
+
 import androidx.compose.material3.Text
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
-import com.crowleysimon.family.ui.components.DpadList
-import com.crowleysimon.notes.testing.robots.ComposeRobotHost
-import com.crowleysimon.notes.testing.robots.DpadListRobot
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-
 @RunWith(RobolectricTestRunner::class)
 class DpadListFocusTest {
     @get:Rule
-    val host = ComposeRobotHost()
-    private val robot = DpadListRobot(host)
+    val composeRule = createComposeRule()
 
     private fun setList(focusRequester: FocusRequester, autoFocus: Boolean) {
-        robot.setContent {
+        composeRule.setContent {
             DpadList(
                 items = listOf("one", "two"),
                 keyOf = { it },
@@ -39,21 +42,21 @@ class DpadListFocusTest {
     fun `the selected row is not drawn focused while the list is unfocused`() {
         setList(FocusRequester(), autoFocus = false)
 
-        robot.onNodeWithText("one focused").assertDoesNotExist()
-        robot.onNodeWithText("one").assertIsDisplayed()
+        composeRule.onNodeWithText("one focused").assertDoesNotExist()
+        composeRule.onNodeWithText("one").assertIsDisplayed()
     }
 
     @Test
     fun `the selected row is drawn focused once the list has focus`() {
         setList(FocusRequester(), autoFocus = true)
 
-        robot.onNodeWithText("one focused").assertIsDisplayed()
+        composeRule.onNodeWithText("one focused").assertIsDisplayed()
     }
 
     @Test
     fun `a stale selected index does not crash on Up`() {
         var selected = 5
-        robot.setContent {
+        composeRule.setContent {
             DpadList(
                 items = listOf("a", "b"),
                 keyOf = { it },
@@ -63,8 +66,8 @@ class DpadListFocusTest {
             ) { item, _ -> Text(item) }
         }
 
-        robot.pressKey(Key.DirectionUp)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
 
-        robot.runOnIdle { assertEquals(1, selected) }
+        composeRule.runOnIdle { assertEquals(1, selected) }
     }
 }

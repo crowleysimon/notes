@@ -4,12 +4,19 @@ import android.Manifest
 import android.app.Application
 import android.view.KeyEvent
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.robots.DialogKeyRobot
-import com.crowleysimon.notes.testing.robots.LegacyDialogActivityHost
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -49,8 +56,7 @@ class DialogKeyFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = LegacyDialogActivityHost()
-    private val robot = DialogKeyRobot(host)
+    val composeRule = androidx.compose.ui.test.junit4.createAndroidComposeRule<MainActivity>()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -70,28 +76,28 @@ class DialogKeyFlowTest {
     }
 
     private fun onScreen(text: String): Boolean =
-        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun notes() = runBlocking { repository.observeNotes().first() }
 
     private fun press(keyCode: Int) {
-        robot.runOnUiThread { robot.activity.dispatchKey(keyCode) }
-        robot.waitForIdle()
+        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode) }
+        composeRule.waitForIdle()
     }
 
     /** From the list: open the note, Star, and digit the Delete-note row. */
     private fun openDeleteDialog() {
-        robot.onNodeWithText("Call Mum").performClick()
-        robot.waitForIdle()
+        composeRule.onNodeWithText("Call Mum").performClick()
+        composeRule.waitForIdle()
         press(KeyEvent.KEYCODE_STAR)
         // Text note, no focused item: Remind, Pin, Turn into checklist, Edit
         // note, Delete note — row 5 by its number.
         press(KeyEvent.KEYCODE_5)
-        robot.onNodeWithText("Delete note?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete note?").assertIsDisplayed()
     }
 
     private fun cancelButton() =
-        robot.onNode(robot.hasText("Cancel") and robot.isEnabled())
+        composeRule.onNode(hasText("Cancel") and isEnabled())
 
     /**
      * MORE-15: Call reaches the dialog's `onPreviewKeyEvent` and is swallowed —
@@ -103,10 +109,10 @@ class DialogKeyFlowTest {
         openDeleteDialog()
         assertEquals(1, notes().size)
 
-        cancelButton().pressKey(Key.Call)
-        robot.waitForIdle()
+        cancelButton().performKeyInput { pressKey(Key.Call) }
+        composeRule.waitForIdle()
 
-        robot.onNodeWithText("Delete note?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete note?").assertIsDisplayed()
         cancelButton().assertIsFocused()
         assertEquals("Call must not delete the note", 1, notes().size)
     }
@@ -117,10 +123,10 @@ class DialogKeyFlowTest {
         openDeleteDialog()
         cancelButton().assertIsFocused()
 
-        cancelButton().pressKey(Key.DirectionCenter)
-        robot.waitForIdle()
+        cancelButton().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
 
-        robot.onNodeWithText("Delete note?").assertDoesNotExist()
+        composeRule.onNodeWithText("Delete note?").assertDoesNotExist()
         assertEquals("Cancel must not delete", 1, notes().size)
     }
 
@@ -130,12 +136,12 @@ class DialogKeyFlowTest {
         openDeleteDialog()
         cancelButton().assertIsFocused()
 
-        cancelButton().pressKey(Key.DirectionRight)
-        robot.onNodeWithText("Delete").assertIsFocused()
-        robot.onNodeWithText("Delete").pressKey(Key.DirectionCenter)
-        robot.waitForIdle()
+        cancelButton().performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithText("Delete").assertIsFocused()
+        composeRule.onNodeWithText("Delete").performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
 
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("No notes yet") }
+        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("No notes yet") }
         assertTrue("OK on Delete must delete the note", notes().isEmpty())
     }
 }

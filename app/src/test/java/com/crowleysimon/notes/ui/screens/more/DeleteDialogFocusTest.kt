@@ -1,6 +1,16 @@
 package com.crowleysimon.notes.ui.screens.more
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -10,8 +20,6 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
-import com.crowleysimon.notes.testing.robots.LegacyComposeRobotHost
-import com.crowleysimon.notes.testing.robots.DeleteDialogFocusRobot
 import com.crowleysimon.notes.ui.nav.MoreContext
 import java.time.Clock
 import java.time.Instant
@@ -44,8 +52,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DeleteDialogFocusTest {
     @get:Rule
-    val host = LegacyComposeRobotHost()
-    private val robot = DeleteDialogFocusRobot(host)
+    val composeRule = createComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -80,7 +87,7 @@ class DeleteDialogFocusTest {
     }
 
     private fun setScreen(noteId: String, itemId: String) {
-        robot.setContent {
+        composeRule.setContent {
             MoreScreen(
                 context = MoreContext.NoteContext(noteId, itemId),
                 onClose = {},
@@ -95,33 +102,33 @@ class DeleteDialogFocusTest {
     }
 
     private fun awaitText(text: String) {
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(text, substring = true)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(text, substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
 
     private fun assertDialogOwnsFocus(title: String) {
-        robot.onNodeWithText(title).assertIsDisplayed()
+        composeRule.onNodeWithText(title).assertIsDisplayed()
 
         // Only the dialog's default-focused Cancel button may carry focus; the
         // More row behind the modal must have given its ring up.
-        robot.onNode(robot.hasText(str(R.string.common_cancel)) and robot.isFocused())
+        composeRule.onNode(hasText(str(R.string.common_cancel)) and isFocused())
             .assertIsFocused()
         assertEquals(
             "only the dialog button may be focused while $title is up",
             1,
-            robot.onAllNodes(robot.isFocused()).fetchSemanticsNodes().size,
+            composeRule.onAllNodes(isFocused()).fetchSemanticsNodes().size,
         )
 
         // Neither the More list nor the confirmation dialog shows obvious hints.
-        robot.onNodeWithTag("hint-bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
     }
 
     private fun cancelDialog(title: String) {
-        robot.onNode(robot.hasText(str(R.string.common_cancel)) and robot.isEnabled()).performClick()
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty()
+        composeRule.onNode(hasText(str(R.string.common_cancel)) and isEnabled()).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty()
         }
     }
 
@@ -133,13 +140,13 @@ class DeleteDialogFocusTest {
         setScreen(noteId, itemId)
 
         awaitText(str(R.string.more_delete_item))
-        robot.onNodeWithText(str(R.string.more_delete_item), substring = true)
+        composeRule.onNodeWithText(str(R.string.more_delete_item), substring = true)
             .performClick()
         assertDialogOwnsFocus(str(R.string.delete_item_title))
         cancelDialog(str(R.string.delete_item_title))
 
         awaitText(str(R.string.more_delete_note))
-        robot.onNodeWithText(str(R.string.more_delete_note), substring = true)
+        composeRule.onNodeWithText(str(R.string.more_delete_note), substring = true)
             .performClick()
         assertDialogOwnsFocus(str(R.string.delete_note_title))
     }

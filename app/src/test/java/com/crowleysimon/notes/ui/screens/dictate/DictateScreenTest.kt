@@ -13,11 +13,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ComposeUiTestConfig
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -27,9 +46,8 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
+import androidx.lifecycle.SavedStateHandle
 import com.crowleysimon.notes.testing.FakeVoiceCapture
-import com.crowleysimon.notes.testing.robots.ActivityRobotHost
-import com.crowleysimon.notes.testing.robots.DictateScreenRobot
 import com.crowleysimon.notes.voice.VoiceError
 import com.crowleysimon.notes.voice.VoiceState
 import java.time.Clock
@@ -63,8 +81,9 @@ class DictateScreenTest {
     // fallback's rows (`Focusability.SystemDefined`) accept focus.
     // See EditScreenTest for the same harness requirement.
     @get:Rule
-    val host = ActivityRobotHost.keyboard<ComponentActivity>()
-    private val robot = DictateScreenRobot(host)
+    val composeRule = createAndroidComposeRule<ComponentActivity>(
+        ComposeUiTestConfig(inputMode = InputMode.Keyboard),
+    )
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -112,7 +131,7 @@ class DictateScreenTest {
         width: Dp? = null,
         onOpenEdit: (String) -> Unit = {},
     ) {
-        robot.setContent {
+        composeRule.setContent {
             Box(
                 modifier = if (width != null) Modifier.width(width) else Modifier.fillMaxSize(),
             ) {
@@ -128,25 +147,25 @@ class DictateScreenTest {
     }
 
     private fun ok() {
-        robot.pressKey(Key.DirectionCenter)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
     }
 
     /** Some labels appear twice: as an action button and again in the hint bar. */
     private fun assertSomeDisplayed(text: String) {
-        robot.onAllNodesWithText(text)[0].assertIsDisplayed()
+        composeRule.onAllNodesWithText(text)[0].assertIsDisplayed()
     }
 
     @Test
     fun `while listening the live transcript and the stop hint are shown`() {
         setScreen()
 
-        robot.onNodeWithText(str(R.string.dictate_listening)).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.dictate_stop)).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.common_cancel)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.dictate_listening)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.dictate_stop)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.common_cancel)).assertDoesNotExist()
 
-        robot.runOnIdle { voice.emit("Call Mum about the shed") }
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Call Mum about the shed")
+        composeRule.runOnIdle { voice.emit("Call Mum about the shed") }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Call Mum about the shed")
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -161,8 +180,8 @@ class DictateScreenTest {
         // dialog puts the screen in, not a denied permission.
         var requestCode = -1
         var requestedPermissions: Array<String>? = null
-        robot.waitUntil(timeoutMillis = 5_000) {
-            val started = shadowOf(robot.activity).nextStartedActivityForResult
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            val started = shadowOf(composeRule.activity).nextStartedActivityForResult
             if (started != null) {
                 requestCode = started.requestCode
                 requestedPermissions = started.intent.getStringArrayExtra(PERMISSIONS_EXTRA)
@@ -174,49 +193,49 @@ class DictateScreenTest {
             requestedPermissions?.contains(Manifest.permission.RECORD_AUDIO) == true,
         )
 
-        robot.onNodeWithText(WAITING_FOR_PERMISSION).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
-        robot.onNodeWithTag(LEVEL_METER_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(WAITING_FOR_PERMISSION).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
+        composeRule.onNodeWithTag(LEVEL_METER_TAG).assertDoesNotExist()
 
         shadowOf(context as Application).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        robot.runOnUiThread {
-            robot.activity.onRequestPermissionsResult(
+        composeRule.runOnUiThread {
+            composeRule.activity.onRequestPermissionsResult(
                 requestCode,
                 arrayOf(Manifest.permission.RECORD_AUDIO),
                 intArrayOf(PackageManager.PERMISSION_GRANTED),
             )
         }
-        robot.waitForIdle()
+        composeRule.waitForIdle()
 
-        robot.onNodeWithText(str(R.string.dictate_listening)).assertIsDisplayed()
-        robot.onNodeWithTag(LEVEL_METER_TAG).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.dictate_listening)).assertIsDisplayed()
+        composeRule.onNodeWithTag(LEVEL_METER_TAG).assertIsDisplayed()
     }
 
     @Test
     fun `stopping stores the note and offers undo, edit and done`() {
         setScreen()
-        robot.runOnIdle { voice.emit("Call Mum about the shed") }
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Call Mum about the shed")
+        composeRule.runOnIdle { voice.emit("Call Mum about the shed") }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Call Mum about the shed")
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
         ok()
 
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(str(R.string.dictate_saved))
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(str(R.string.dictate_saved))
                 .fetchSemanticsNodes().isNotEmpty()
         }
         // The confirmation replaces the listening status, it does not sit under it.
-        robot.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
-        robot.onNodeWithText(str(R.string.dictate_undo)).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.common_edit)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.dictate_undo)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.common_edit)).assertIsDisplayed()
         assertSomeDisplayed(str(R.string.common_done))
 
         // The row selection is what the keypad drives, so it must be exposed
         // (and not colour-only) as well as drawn.
-        robot.onNodeWithText(str(R.string.common_edit)).assertIsSelected()
-        robot.onNodeWithText(str(R.string.dictate_undo)).assertIsNotSelected()
+        composeRule.onNodeWithText(str(R.string.common_edit)).assertIsSelected()
+        composeRule.onNodeWithText(str(R.string.dictate_undo)).assertIsNotSelected()
 
         assertEquals(
             "Call Mum about the shed",
@@ -232,18 +251,18 @@ class DictateScreenTest {
     @Test
     fun `OK on a silent capture stops listening and leaves the microphone off`() {
         setScreen()
-        robot.waitForIdle()
+        composeRule.waitForIdle()
         val startsAfterEntry = voice.startCount
 
         ok()
 
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Nothing heard").fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Nothing heard").fetchSemanticsNodes().isNotEmpty()
         }
-        robot.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
-        robot.onNodeWithTag(LEVEL_METER_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
+        composeRule.onNodeWithTag(LEVEL_METER_TAG).assertDoesNotExist()
         assertSomeDisplayed(str(R.string.dictate_type_instead))
-        robot.onNodeWithText("Try again").assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").assertIsDisplayed()
         assertEquals(startsAfterEntry, voice.startCount)
         assertEquals(VoiceState.Idle, voice.state.value)
     }
@@ -258,41 +277,41 @@ class DictateScreenTest {
     fun `nothing heard hint follows the focused type instead row`() {
         val openedNoteId = AtomicReference<String?>(null)
         setScreen(onOpenEdit = { openedNoteId.set(it) })
-        robot.waitForIdle()
+        composeRule.waitForIdle()
         val startsAfterEntry = voice.startCount
 
         ok()
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Nothing heard").fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Nothing heard").fetchSemanticsNodes().isNotEmpty()
         }
 
         val tryLabel = str(R.string.dictate_try_again)
         val typeLabel = str(R.string.dictate_type_instead)
-        val hintOk = robot.hasTestTag("hint-OK")
+        val hintOk = hasTestTag("hint-OK")
 
         // The Box owns focus: OK is Try again and Down is the typed escape.
-        robot.onNode(hintOk and robot.hasText(tryLabel)).assertExists()
-        robot.onNode(robot.hasTestTag("hint-▼") and robot.hasText(typeLabel)).assertExists()
+        composeRule.onNode(hintOk and hasText(tryLabel)).assertExists()
+        composeRule.onNode(hasTestTag("hint-▼") and hasText(typeLabel)).assertExists()
 
-        robot.pressKey(Key.DirectionDown)
-        robot.onNodeWithTag(NOTHING_HEARD_ROW_TAG)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag(NOTHING_HEARD_ROW_TAG)
             .assertIsFocused()
             .assertIsSelected()
 
         // The row now owns OK: the bar names its action and drops the keys the
         // row does not honour.
-        robot.onNode(hintOk and robot.hasText(typeLabel)).assertExists()
-        robot.onNode(hintOk and robot.hasText(tryLabel)).assertDoesNotExist()
-        robot.onNode(robot.hasTestTag("hint-▼")).assertDoesNotExist()
+        composeRule.onNode(hintOk and hasText(typeLabel)).assertExists()
+        composeRule.onNode(hintOk and hasText(tryLabel)).assertDoesNotExist()
+        composeRule.onNode(hasTestTag("hint-▼")).assertDoesNotExist()
 
         // OK runs the action the bar now names, not "Try again". The save
         // continuation is queued on Main, so idle the looper from the poll.
-        robot.pressKey(Key.DirectionCenter)
-        robot.waitUntil(timeoutMillis = 5_000) {
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
             ShadowLooper.idleMainLooper()
             openedNoteId.get() != null
         }
-        robot.waitForIdle()
+        composeRule.waitForIdle()
         assertEquals(
             "OK on the focused row must type instead, not restart listening",
             startsAfterEntry,
@@ -304,9 +323,9 @@ class DictateScreenTest {
     fun `appending to a checklist reports how many items landed`() {
         val listId = runBlocking { repository.createChecklist("Shopping", listOf("Milk")) }
         setScreen(appendToNoteId = listId)
-        robot.runOnIdle { voice.emitUtterances("Eggs", "Bread") }
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Eggs Bread").fetchSemanticsNodes().isNotEmpty()
+        composeRule.runOnIdle { voice.emitUtterances("Eggs", "Bread") }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Eggs Bread").fetchSemanticsNodes().isNotEmpty()
         }
 
         ok()
@@ -316,11 +335,11 @@ class DictateScreenTest {
             2,
             2,
         )
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty()
         }
         // A new note would say "Saved"; appending must not claim that.
-        robot.onNodeWithText(str(R.string.dictate_saved)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.dictate_saved)).assertDoesNotExist()
         assertEquals(
             listOf("Milk", "Eggs", "Bread"),
             runBlocking { repository.observeNote(listId).first()!! }.activeItems.map { it.text },
@@ -330,29 +349,29 @@ class DictateScreenTest {
     @Test
     fun `a voice error swaps the status for the typed fallback`() {
         setScreen()
-        robot.onNodeWithText(str(R.string.dictate_listening)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.dictate_listening)).assertIsDisplayed()
 
-        robot.runOnIdle { voice.fail(VoiceError.Network) }
+        composeRule.runOnIdle { voice.fail(VoiceError.Network) }
 
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(str(R.string.voice_needs_connection))
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(str(R.string.voice_needs_connection))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        robot.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
         assertSomeDisplayed(str(R.string.dictate_type_instead))
         // The error hint bar offers typing instead of stopping.
-        robot.onNodeWithText(str(R.string.dictate_stop)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.dictate_stop)).assertDoesNotExist()
     }
 
     @Test
     fun permissionDeniedOffersAnOpenSettingsButton() {
         setScreen()
-        robot.runOnIdle { viewModel.onPermissionDenied() }
+        composeRule.runOnIdle { viewModel.onPermissionDenied() }
 
-        robot.onNodeWithText(str(R.string.voice_permission_needed)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.voice_permission_needed)).assertIsDisplayed()
         // The user must be able to reach the permission they denied (permanently
         // denied permission cannot be re-requested from the app).
-        robot.onNodeWithText("Open settings").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Open settings").assertIsDisplayed().performClick()
 
         val started = shadowOf(context as Application).nextStartedActivity
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, started?.action)
@@ -371,20 +390,20 @@ class DictateScreenTest {
     fun returningFromSettingsAfterGrantingTheMicrophoneStartsListening() {
         shadowOf(context as Application).denyPermissions(Manifest.permission.RECORD_AUDIO)
         setScreen()
-        robot.runOnIdle { viewModel.onPermissionDenied() }
+        composeRule.runOnIdle { viewModel.onPermissionDenied() }
 
-        robot.onNodeWithText(str(R.string.voice_permission_needed)).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.voice_permission_needed)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.dictate_listening)).assertDoesNotExist()
 
         shadowOf(context as Application).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        robot.scenario.moveToState(Lifecycle.State.CREATED)
-        robot.scenario.moveToState(Lifecycle.State.RESUMED)
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
 
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(str(R.string.dictate_listening))
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(str(R.string.dictate_listening))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        robot.onNodeWithTag(LEVEL_METER_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(LEVEL_METER_TAG).assertIsDisplayed()
         assertEquals(1, voice.startCount)
     }
 
@@ -397,27 +416,27 @@ class DictateScreenTest {
     @Test
     fun `down to Open settings then OK starts app settings`() {
         setScreen()
-        robot.runOnIdle { viewModel.onPermissionDenied() }
+        composeRule.runOnIdle { viewModel.onPermissionDenied() }
 
         val label = str(R.string.voice_permission_open_settings)
         // While this row owns focus the OK hint carries the same label, so
         // target the row itself rather than the shared text.
-        robot.onNode(robot.hasText(label) and robot.hasTestTag(OPEN_SETTINGS_TAG))
+        composeRule.onNode(hasText(label) and hasTestTag(OPEN_SETTINGS_TAG))
             .assertIsDisplayed()
 
         // Down walks the fallback's actions. Bounded so a missing focus move
         // fails on the assertion below instead of running away.
         var steps = 0
         while (
-            robot.onAllNodes(robot.isFocused() and robot.hasText(label)).fetchSemanticsNodes().isEmpty() &&
+            composeRule.onAllNodes(isFocused() and hasText(label)).fetchSemanticsNodes().isEmpty() &&
             steps < 4
         ) {
-            robot.pressKey(Key.DirectionDown)
+            composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
             steps++
         }
-        robot.onNode(robot.isFocused() and robot.hasText(label)).assertIsFocused()
+        composeRule.onNode(isFocused() and hasText(label)).assertIsFocused()
 
-        robot.pressKey(Key.DirectionCenter)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
 
         val started = shadowOf(context as Application).nextStartedActivity
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, started?.action)
@@ -438,26 +457,26 @@ class DictateScreenTest {
     fun errorHintNamesTheFocusedFallbackRowAndOkRunsIt() {
         shadowOf(context as Application).denyPermissions(Manifest.permission.RECORD_AUDIO)
         setScreen()
-        robot.runOnIdle { viewModel.onPermissionDenied() }
+        composeRule.runOnIdle { viewModel.onPermissionDenied() }
 
         val typeLabel = str(R.string.dictate_type_instead)
         val settingsLabel = str(R.string.voice_permission_open_settings)
-        val hintOk = robot.hasTestTag("hint-OK")
+        val hintOk = hasTestTag("hint-OK")
 
         // The first fallback row, "Type instead", already owns OK on entry.
-        robot.onNodeWithTag(FOCUSED_TAG).assert(robot.hasText(typeLabel)).assertIsFocused()
-        robot.onNode(hintOk and robot.hasText(typeLabel)).assertExists()
-        robot.onNode(hintOk and robot.hasText(settingsLabel)).assertDoesNotExist()
+        composeRule.onNodeWithTag(FOCUSED_TAG).assert(hasText(typeLabel)).assertIsFocused()
+        composeRule.onNode(hintOk and hasText(typeLabel)).assertExists()
+        composeRule.onNode(hintOk and hasText(settingsLabel)).assertDoesNotExist()
 
         // The second row, "Open settings", owns OK now. The bar must follow it
         // instead of still advertising the first row's action.
-        robot.pressKey(Key.DirectionDown)
-        robot.onNodeWithTag(FOCUSED_TAG).assert(robot.hasText(settingsLabel)).assertIsFocused()
-        robot.onNode(hintOk and robot.hasText(settingsLabel)).assertExists()
-        robot.onNode(hintOk and robot.hasText(typeLabel)).assertDoesNotExist()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag(FOCUSED_TAG).assert(hasText(settingsLabel)).assertIsFocused()
+        composeRule.onNode(hintOk and hasText(settingsLabel)).assertExists()
+        composeRule.onNode(hintOk and hasText(typeLabel)).assertDoesNotExist()
 
         // OK does what the label just promised.
-        robot.pressKey(Key.DirectionCenter)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         var started = shadowOf(context as Application).nextStartedActivity
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, started?.action)
         assertEquals(
@@ -466,7 +485,7 @@ class DictateScreenTest {
         )
 
         // Tapping the hint runs the same named action too.
-        robot.onNode(hintOk and robot.hasText(settingsLabel)).performClick()
+        composeRule.onNode(hintOk and hasText(settingsLabel)).performClick()
         started = shadowOf(context as Application).nextStartedActivity
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, started?.action)
         assertEquals(
@@ -485,22 +504,22 @@ class DictateScreenTest {
     fun fallbackFocusMovesFromTypeInsteadToOpenSettingsAt200dp() {
         shadowOf(context as Application).denyPermissions(Manifest.permission.RECORD_AUDIO)
         setScreen(width = 200.dp)
-        robot.runOnIdle { viewModel.onPermissionDenied() }
+        composeRule.runOnIdle { viewModel.onPermissionDenied() }
 
         val typeLabel = str(R.string.dictate_type_instead)
         val settingsLabel = str(R.string.voice_permission_open_settings)
-        val openSettings = robot.onNodeWithTag(OPEN_SETTINGS_TAG)
+        val openSettings = composeRule.onNodeWithTag(OPEN_SETTINGS_TAG)
         openSettings.assertIsDisplayed()
 
         // The first frame after a denial must already show the ring on the
         // action OK runs, before any Down moves focus.
-        robot.onNodeWithTag(FOCUSED_TAG)
-            .assert(robot.hasText(typeLabel))
+        composeRule.onNodeWithTag(FOCUSED_TAG)
+            .assert(hasText(typeLabel))
             .assertIsFocused()
             .assertIsSelected()
         openSettings.assertIsNotFocused().assertIsNotSelected()
 
-        val typeBounds = robot.onNodeWithTag(FOCUSED_TAG).getBoundsInRoot()
+        val typeBounds = composeRule.onNodeWithTag(FOCUSED_TAG).getBoundsInRoot()
         val settingsBounds = openSettings.getBoundsInRoot()
         assertTrue(
             "the fallback rows must stack vertically at 200dp, not sit side by side",
@@ -508,17 +527,17 @@ class DictateScreenTest {
         )
 
         // Down hands the ring to the settings escape hatch.
-        robot.pressKey(Key.DirectionDown)
-        robot.onNodeWithTag(FOCUSED_TAG)
-            .assert(robot.hasText(settingsLabel))
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag(FOCUSED_TAG)
+            .assert(hasText(settingsLabel))
             .assertIsFocused()
             .assertIsSelected()
-        robot.onNodeWithTag(TYPE_INSTEAD_TAG).assertIsNotFocused().assertIsNotSelected()
+        composeRule.onNodeWithTag(TYPE_INSTEAD_TAG).assertIsNotFocused().assertIsNotSelected()
 
         // Up returns to the first action, so OK's target is predictable.
-        robot.pressKey(Key.DirectionUp)
-        robot.onNodeWithTag(FOCUSED_TAG)
-            .assert(robot.hasText(typeLabel))
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithTag(FOCUSED_TAG)
+            .assert(hasText(typeLabel))
             .assertIsFocused()
             .assertIsSelected()
         openSettings.assertIsNotSelected()
@@ -534,7 +553,7 @@ class DictateScreenTest {
     fun backOnEitherFocusedFallbackRowReturnsToTheList() {
         shadowOf(context as Application).denyPermissions(Manifest.permission.RECORD_AUDIO)
         val dictateVisible = mutableStateOf(true)
-        robot.setContent {
+        composeRule.setContent {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (dictateVisible.value) {
                     DictateScreen(
@@ -549,25 +568,25 @@ class DictateScreenTest {
                 }
             }
         }
-        robot.runOnIdle { viewModel.onPermissionDenied() }
-        robot.waitForIdle()
+        composeRule.runOnIdle { viewModel.onPermissionDenied() }
+        composeRule.waitForIdle()
 
         // The first fallback row, "Type instead", owns focus on entry.
-        robot.onNodeWithTag(FOCUSED_TAG)
-            .assert(robot.hasText(str(R.string.dictate_type_instead)))
+        composeRule.onNodeWithTag(FOCUSED_TAG)
+            .assert(hasText(str(R.string.dictate_type_instead)))
             .assertIsFocused()
-        robot.pressKey(Key.Back)
-        robot.onNodeWithText(LIST_MARKER).assertIsDisplayed()
+        composeRule.onRoot().performKeyInput { pressKey(Key.Back) }
+        composeRule.onNodeWithText(LIST_MARKER).assertIsDisplayed()
 
         // The second fallback row, "Open settings", on a freshly shown screen.
-        robot.runOnIdle { dictateVisible.value = true }
-        robot.waitForIdle()
-        robot.pressKey(Key.DirectionDown)
-        robot.onNodeWithTag(FOCUSED_TAG)
-            .assert(robot.hasText(str(R.string.voice_permission_open_settings)))
+        composeRule.runOnIdle { dictateVisible.value = true }
+        composeRule.waitForIdle()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag(FOCUSED_TAG)
+            .assert(hasText(str(R.string.voice_permission_open_settings)))
             .assertIsFocused()
-        robot.pressKey(Key.Back)
-        robot.onNodeWithText(LIST_MARKER).assertIsDisplayed()
+        composeRule.onRoot().performKeyInput { pressKey(Key.Back) }
+        composeRule.onNodeWithText(LIST_MARKER).assertIsDisplayed()
     }
 
     private companion object {

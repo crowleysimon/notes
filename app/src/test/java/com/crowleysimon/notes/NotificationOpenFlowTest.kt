@@ -3,13 +3,13 @@ package com.crowleysimon.notes
 import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderScheduler
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.robots.MainActivityHost
-import com.crowleysimon.notes.testing.robots.NotificationOpenRobot
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -49,8 +49,7 @@ class NotificationOpenFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = MainActivityHost()
-    private val robot = NotificationOpenRobot(host)
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -75,7 +74,7 @@ class NotificationOpenFlowTest {
         application.getSystemService(NotificationManager::class.java)
 
     private fun onScreen(text: String): Boolean =
-        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     /** Polls a condition that completes on a background (receiver) dispatcher. */
     private fun awaitCondition(what: String, read: () -> Boolean) {
@@ -123,13 +122,13 @@ class NotificationOpenFlowTest {
         )
         // onNewIntent is protected; handleNoteIntent is the real method it
         // delegates to, so the delivered intent takes the production path.
-        robot.runOnUiThread { robot.activity.handleNoteIntent(delivered) }
-        robot.waitForIdle()
+        app.runOnUiThread { app.activity.handleNoteIntent(delivered) }
+        app.waitForIdle()
 
         // "Edit" is the note screen's hint and "New" only exists on the list, so
         // the pair is destination-unique; the list snippet also contains the
         // target body, so waiting on the body alone would be vacuous.
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Edit") && !onScreen("New") }
+        app.await(timeoutMillis = 5_000) { onScreen("Edit") && !onScreen("New") }
         assertTrue("the note screen must be open", onScreen("Edit"))
         assertFalse("and not the list", onScreen("New"))
         assertFalse("and not the other note", onScreen("Other note"))

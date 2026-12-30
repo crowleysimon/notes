@@ -1,12 +1,12 @@
 package com.crowleysimon.notes
 
-import android.view.KeyEvent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.robots.ListEmptyOpenHintRobot
-import com.crowleysimon.notes.testing.robots.MainActivityHost
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -37,8 +37,7 @@ class ListEmptyOpenHintFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = MainActivityHost()
-    private val robot = ListEmptyOpenHintRobot(host)
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -53,34 +52,27 @@ class ListEmptyOpenHintFlowTest {
     }
 
     private fun onScreen(text: String): Boolean =
-        robot.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-
-    private fun pressOk() {
-        robot.runOnUiThread {
-            robot.activity.dispatchKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        }
-        robot.waitForIdle()
-    }
+        app.composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
     @Test
     fun okIsInertOnEmptyListAndOpensTheFirstNoteOnceCreated() {
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("No notes yet") }
-        robot.onNodeWithText("No notes yet").assertIsDisplayed()
+        app.list.awaitEmpty()
+        app.list.assertEmpty()
         // Call New remains the way to create the first note; obvious OK · Open is omitted.
-        robot.onNodeWithText("New").assertIsDisplayed()
+        app.composeRule.onNodeWithText("New").assertIsDisplayed()
         assertFalse("obvious OK Open hint must not be shown", onScreen("Open"))
 
-        pressOk()
-        robot.onNodeWithText("No notes yet").assertIsDisplayed()
+        app.list.openFocused()
+        app.list.assertEmpty()
         assertFalse("OK must not leave the empty list", onScreen("Edit"))
 
         runBlocking { repository.createTextNote("Call Mum\nabout the shed") }
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Call Mum") }
+        app.list.awaitNote("Call Mum")
         assertFalse("obvious OK Open hint must remain omitted even with notes", onScreen("Open"))
         assertFalse("the note is not open yet", onScreen("Edit"))
 
-        pressOk()
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Edit") }
+        app.list.openFocused()
+        app.await(timeoutMillis = 5_000) { onScreen("Edit") }
         // The note body is also its title, so it legitimately appears twice.
         assertTrue("the opened note's body must be on screen", onScreen("Call Mum\nabout the shed"))
         assertFalse("the list's New hint must be gone on the note screen", onScreen("New"))

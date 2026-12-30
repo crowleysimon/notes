@@ -7,8 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.di.TestAppModule
-import com.crowleysimon.notes.testing.robots.MainActivityHost
-import com.crowleysimon.notes.testing.robots.OverdueTickRobot
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -44,8 +43,7 @@ class OverdueTickFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = MainActivityHost()
-    private val robot = OverdueTickRobot(host)
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -69,20 +67,11 @@ class OverdueTickFlowTest {
         TestAppModule.clock.reset()
     }
 
-    private fun assertState(text: String) {
-        robot.onNode(
-            robot.hasStateDescription(text),
-        ).assertExists()
-    }
-
-    private fun onScreenContentDescription(text: String): Boolean =
-        robot.onAllNodesWithContentDescription(text).fetchSemanticsNodes().isNotEmpty()
-
     /** Moves the pinned clock past the reminder and fires the 30 s ticker. */
     private fun advancePastTheTick() {
         TestAppModule.clock.advanceBy(Duration.ofMinutes(15))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
-        robot.waitForIdle()
+        app.waitForIdle()
     }
 
     @Test
@@ -91,15 +80,14 @@ class OverdueTickFlowTest {
         val id = runBlocking { repository.createTextNote("Call Mum") }
         runBlocking { repository.setNoteReminder(id, base.toEpochMilli() + 10 * 60_000) }
 
-        robot.onNodeWithText("Call Mum").performClick()
-        robot.waitForIdle()
-        assertState("Upcoming")
-        assertEquals(0, onScreenNodesWithState("Overdue"))
+        app.list.openNote("Call Mum")
+        app.note.assertReminderState("Upcoming")
+        assertEquals(0, app.note.countReminderState("Overdue"))
 
         advancePastTheTick()
 
-        assertState("Overdue")
-        assertEquals(0, onScreenNodesWithState("Upcoming"))
+        app.note.assertReminderState("Overdue")
+        assertEquals(0, app.note.countReminderState("Upcoming"))
     }
 
     @Test
@@ -109,19 +97,13 @@ class OverdueTickFlowTest {
         val itemId = runBlocking { repository.getNote(id) }!!.activeItems.single().id
         runBlocking { repository.setItemReminder(itemId, base.toEpochMilli() + 10 * 60_000) }
 
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
-        assertTrue("the item's bell must be drawn", onScreenContentDescription("Reminder"))
-        assertEquals("the item's reminder state must be drawn", 1, onScreenNodesWithState("Upcoming"))
+        app.list.openNote("Chores")
+        assertTrue("the item's bell must be drawn", app.note.hasReminderBell())
+        assertEquals("the item's reminder state must be drawn", 1, app.note.countReminderState("Upcoming"))
 
         advancePastTheTick()
 
-        assertTrue("the bell must stay while overdue", onScreenContentDescription("Reminder"))
-        assertEquals("the item's reminder state must stay", 1, onScreenNodesWithState("Overdue"))
+        assertTrue("the bell must stay while overdue", app.note.hasReminderBell())
+        assertEquals("the item's reminder state must stay", 1, app.note.countReminderState("Overdue"))
     }
-
-    private fun onScreenNodesWithState(text: String): Int =
-        robot.onAllNodes(
-            robot.hasStateDescription(text),
-        ).fetchSemanticsNodes().size
 }

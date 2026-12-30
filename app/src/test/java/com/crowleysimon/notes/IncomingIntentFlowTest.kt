@@ -5,18 +5,25 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.view.KeyEvent
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.test.ComposeUiTestConfig
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.robots.EmptyComposeRobotHost
-import com.crowleysimon.notes.testing.robots.IncomingIntentRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import java.io.File
 import javax.inject.Inject
+import kotlin.time.Duration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -44,8 +51,9 @@ class IncomingIntentFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = EmptyComposeRobotHost()
-    private val robot = IncomingIntentRobot(host)
+    val composeRule = createEmptyComposeRule(
+        ComposeUiTestConfig(inputMode = InputMode.Keyboard, testTimeout = Duration.INFINITE),
+    )
 
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -70,21 +78,21 @@ class IncomingIntentFlowTest {
     }
 
     private fun onScreen(text: String): Boolean =
-        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun onScreenField(): Boolean =
-        robot.onAllNodes(robot.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
 
     private fun awaitEditorWithText(expected: String) {
-        robot.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
             onScreenField() && onScreen("Save · changes are kept") && onScreen(expected.lines().first())
         }
-        robot.onNode(robot.hasSetTextAction()).assertTextEquals(expected)
+        composeRule.onNode(hasSetTextAction()).assertTextEquals(expected)
     }
 
     private fun press(scenario: ActivityScenario<MainActivity>, keyCode: Int) {
         scenario.onActivity { it.dispatchKey(keyCode) }
-        robot.waitForIdle()
+        composeRule.waitForIdle()
     }
 
     @Test
@@ -102,15 +110,15 @@ class IncomingIntentFlowTest {
 
             // Recreating the activity must not re-import the intent or duplicate the note.
             scenario.recreate()
-            robot.waitForIdle()
+            composeRule.waitForIdle()
             awaitEditorWithText(expected)
 
             // Save via D-pad Down -> OK.
             press(scenario, KeyEvent.KEYCODE_DPAD_DOWN)
-            robot.onNodeWithTag("edit-save").assertExists()
+            composeRule.onNodeWithTag("edit-save").assertExists()
             press(scenario, KeyEvent.KEYCODE_DPAD_CENTER)
 
-            robot.waitUntil(timeoutMillis = 5_000) { !onScreenField() }
+            composeRule.waitUntil(timeoutMillis = 5_000) { !onScreenField() }
             val stored = runBlocking { repository.observeNotes().first() }
             assertEquals(1, stored.size)
             assertEquals("Podcast episode", stored.single().title)
@@ -125,7 +133,7 @@ class IncomingIntentFlowTest {
         mdFile.writeText(original, Charsets.UTF_8)
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            robot.onNodeWithText("No notes yet").assertExists()
+            composeRule.onNodeWithText("No notes yet").assertExists()
 
             val viewIntent = Intent(Intent.ACTION_VIEW)
                 .setDataAndType(Uri.fromFile(mdFile), "text/markdown")
@@ -134,7 +142,7 @@ class IncomingIntentFlowTest {
             awaitEditorWithText(original)
 
             press(scenario, KeyEvent.KEYCODE_BACK)
-            robot.waitUntil(timeoutMillis = 5_000) { !onScreenField() }
+            composeRule.waitUntil(timeoutMillis = 5_000) { !onScreenField() }
 
             val stored = runBlocking { repository.observeNotes().first() }
             assertEquals(1, stored.size)
@@ -160,7 +168,7 @@ class IncomingIntentFlowTest {
     @Test
     fun `blank ACTION_SEND and unreadable ACTION_VIEW stay on list without creating notes`() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            robot.onNodeWithText("No notes yet").assertExists()
+            composeRule.onNodeWithText("No notes yet").assertExists()
 
             val blankSend = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -174,7 +182,7 @@ class IncomingIntentFlowTest {
                 it.handleNoteIntent(blankSend)
                 it.handleNoteIntent(unreadableView)
             }
-            robot.waitForIdle()
+            composeRule.waitForIdle()
 
             assertTrue("should stay on list screen", onScreen("No notes yet"))
             val stored = runBlocking { repository.observeNotes().first() }

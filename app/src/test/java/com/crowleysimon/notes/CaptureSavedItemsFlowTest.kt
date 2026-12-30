@@ -4,15 +4,15 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.view.KeyEvent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.di.RecordingVoiceCapture
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.robots.CaptureSavedItemsRobot
-import com.crowleysimon.notes.testing.robots.MainActivityHost
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import com.crowleysimon.notes.voice.VoiceCapture
 import com.crowleysimon.notes.voice.VoiceError
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -57,8 +57,7 @@ class CaptureSavedItemsFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = MainActivityHost()
-    private val robot = CaptureSavedItemsRobot(host)
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -78,105 +77,96 @@ class CaptureSavedItemsFlowTest {
         runBlocking { database.clearAllTables() }
     }
 
-    private fun press(keyCode: Int, repeatCount: Int = 0) {
-        robot.runOnUiThread { robot.activity.dispatchKey(keyCode, repeatCount) }
-        robot.waitForIdle()
-    }
-
-    private fun centre(repeatCount: Int = 0) = press(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount)
-
     private fun onScreen(text: String): Boolean =
-        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun notes() = runBlocking { repository.observeNotes().first() }
 
     private fun emit(text: String) {
-        robot.runOnIdle { (voiceCapture as RecordingVoiceCapture).emit(text) }
-        robot.waitForIdle()
+        app.runOnIdle { (voiceCapture as RecordingVoiceCapture).emit(text) }
+        app.waitForIdle()
     }
 
     // ------------------------------------------------------- a note from the mic
 
     @Test
     fun `the live transcript is rendered while listening`() {
-        press(KeyEvent.KEYCODE_CALL)
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.capture.start()
+        app.capture.assertListening()
 
         emit("The words arrive live")
 
         // The transcript is the screen's live feedback; it must be on screen
         // before the user stops, and it must not have created a note yet.
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("The words arrive live") }
+        app.await(timeoutMillis = 5_000) { onScreen("The words arrive live") }
         assertTrue("we must still be listening", onScreen("Listening"))
         assertTrue("no note may exist before OK", notes().isEmpty())
     }
 
     @Test
     fun `Call starts dictation and OK saves a new note into the database`() {
-        robot.onNodeWithText("No notes yet").assertExists()
+        app.composeRule.onNodeWithText("No notes yet").assertExists()
 
-        press(KeyEvent.KEYCODE_CALL)
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.capture.start()
+        app.capture.assertListening()
 
         emit("Call Mum tomorrow")
-        centre()
+        app.capture.stop()
 
-        robot.onNodeWithText("Saved", substring = true).assertIsDisplayed()
+        app.capture.assertSaved()
         assertEquals("one note was created by the capture", 1, notes().size)
         assertEquals("Call Mum tomorrow", notes().single().title)
     }
 
     @Test
     fun `a held OK stops dictation once and does not save repeatedly`() {
-        press(KeyEvent.KEYCODE_CALL)
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.capture.start()
+        app.capture.assertListening()
         emit("Only one note")
 
-        centre()
-        robot.onNodeWithText("Saved", substring = true).assertIsDisplayed()
+        app.capture.stop()
+        app.capture.assertSaved()
         // A hold delivers a stream of KeyDown events. Each additional event must
         // not re-enter stopAndSave, which would restart listening and leave the
         // saved state behind.
-        repeat(3) { index -> centre(repeatCount = index + 1) }
+        repeat(3) { index -> app.capture.repeatStopPress(repeatCount = index + 1) }
 
         assertEquals("a held OK must save exactly one note", 1, notes().size)
-        robot.onNodeWithText("Saved", substring = true).assertIsDisplayed()
+        app.capture.assertSaved()
     }
 
     @Test
     fun `the saved-items row is reached with Right and Done returns to the list`() {
-        press(KeyEvent.KEYCODE_CALL)
+        app.capture.start()
         emit("Buy stamps")
-        centre()
-        robot.onNodeWithText("Saved", substring = true).assertExists()
+        app.capture.stop()
+        app.capture.assertSavedExists()
 
         // The row opens on Edit (index 1) of Undo / Edit / Done, so one Right
         // puts Done under the cursor.
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        centre()
+        app.capture.done()
 
-        robot.onNodeWithText("Notes").assertIsDisplayed()
-        robot.onNodeWithText("Buy stamps", substring = true).assertIsDisplayed()
+        app.list.assertShown()
+        app.composeRule.onNodeWithText("Buy stamps", substring = true).assertIsDisplayed()
         assertEquals(1, notes().size)
     }
 
     @Test
     fun `Left then OK on the saved-items row undoes the capture`() {
-        press(KeyEvent.KEYCODE_CALL)
+        app.capture.start()
         emit("Regrettable thought")
-        centre()
-        robot.onNodeWithText("Saved", substring = true).assertExists()
+        app.capture.stop()
+        app.capture.assertSavedExists()
         assertEquals(1, notes().size)
 
         // Undo is index 0, so one Left reaches it from the default Edit.
-        press(KeyEvent.KEYCODE_DPAD_LEFT)
-        centre()
+        app.capture.undo()
 
         assertTrue("undo must delete the note it created", notes().isEmpty())
         // Undo returns to listening rather than closing the capture screen: the
         // user has not committed to leaving, they have taken it back.
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
-        robot.onNodeWithText("Saved", substring = true).assertDoesNotExist()
+        app.capture.assertListening()
+        app.capture.assertSavedGone()
     }
 
     /**
@@ -185,13 +175,13 @@ class CaptureSavedItemsFlowTest {
      */
     @Test
     fun `the saved row hides obvious hints and tapping Edit opens the editor`() {
-        press(KeyEvent.KEYCODE_CALL)
+        app.capture.start()
         emit("Rough draft")
-        centre()
-        robot.onNodeWithText("Saved", substring = true).assertExists()
+        app.capture.stop()
+        app.capture.assertSavedExists()
 
-        robot.onNodeWithText("Select").assertDoesNotExist()
-        robot.onNodeWithText("Edit").performClick()
+        app.composeRule.onNodeWithText("Select").assertDoesNotExist()
+        app.capture.tapEditSaved()
 
         assertTrue("tapping Edit must open the editor", onScreen("Save · changes are kept"))
         assertEquals("Rough draft", notes().single().title)
@@ -199,20 +189,20 @@ class CaptureSavedItemsFlowTest {
 
     @Test
     fun `Edit on the saved-items row opens the new note in the editor`() {
-        press(KeyEvent.KEYCODE_CALL)
+        app.capture.start()
         emit("Rough draft")
-        centre()
-        robot.onNodeWithText("Saved", substring = true).assertExists()
+        app.capture.stop()
+        app.capture.assertSavedExists()
 
         // Edit is index 1, which is where the row opens.
-        centre()
+        app.capture.editSaved()
         // The editor's hint, and not the Dictate screen's "Edit" row label.
         assertTrue("the editor must be open", onScreen("Save · changes are kept"))
         assertFalse("and the saved row must be gone", onScreen("Saved"))
 
         // The captured note is the one being edited.
-        press(KeyEvent.KEYCODE_BACK)
-        robot.onNodeWithText("Rough draft", substring = true).assertIsDisplayed()
+        app.back()
+        app.composeRule.onNodeWithText("Rough draft", substring = true).assertIsDisplayed()
         assertEquals("Rough draft", notes().single().title)
     }
 
@@ -221,20 +211,19 @@ class CaptureSavedItemsFlowTest {
     @Test
     fun `several utterances in one capture append one item each`() {
         runBlocking { repository.createChecklist("Chores", listOf("Bins")) }
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
+        app.list.openNote("Chores")
 
-        press(KeyEvent.KEYCODE_CALL)
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
-        robot.runOnIdle {
+        app.capture.start()
+        app.capture.assertListening()
+        app.runOnIdle {
             (voiceCapture as RecordingVoiceCapture)
                 .emitUtterances("Wash the car", "Buy milk")
         }
-        centre()
+        app.capture.stop()
 
         // One utterance, one item: two utterances must append two rows, not one
         // joined item.
-        robot.onNodeWithText("2 items added", substring = true).assertIsDisplayed()
+        app.capture.assertItemsAdded(2)
         val note = notes().single()
         assertEquals(
             listOf("Bins", "Wash the car", "Buy milk"),
@@ -244,31 +233,31 @@ class CaptureSavedItemsFlowTest {
 
     @Test
     fun `a voice error swaps the status for the typed fallback`() {
-        press(KeyEvent.KEYCODE_CALL)
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.capture.start()
+        app.capture.assertListening()
 
-        robot.runOnIdle {
+        app.runOnIdle {
             (voiceCapture as RecordingVoiceCapture).fail(VoiceError.Network)
         }
 
-        robot.waitUntil(timeoutMillis = 5_000) {
+        app.await(timeoutMillis = 5_000) {
             onScreen("Voice input needs a connection.")
         }
         assertFalse("the listening status must be gone", onScreen("Listening"))
-        robot.onAllNodesWithText("Type instead")[0].assertIsDisplayed()
+        app.composeRule.onAllNodesWithText("Type instead")[0].assertIsDisplayed()
         assertFalse("the Stop action must not be offered on error", onScreen("Stop"))
     }
 
     @Test
     fun `OK on Type instead keeps the transcript as a note and opens the editor`() {
-        press(KeyEvent.KEYCODE_CALL)
-        robot.runOnIdle {
+        app.capture.start()
+        app.runOnIdle {
             (voiceCapture as RecordingVoiceCapture).fail(VoiceError.Network)
         }
         emit("The recognizer gave up but I did not")
 
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Type instead") }
-        centre() // the error branch's OK is "Type instead"
+        app.capture.awaitTypeInstead()
+        app.capture.typeInstead() // the error branch's OK is "Type instead"
 
         assertTrue("the editor must open", onScreen("Save · changes are kept"))
         assertEquals(
@@ -281,18 +270,16 @@ class CaptureSavedItemsFlowTest {
     @Test
     fun `dictating from a checklist appends an item and reports it`() {
         runBlocking { repository.createChecklist("Chores", listOf("Bins")) }
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
+        app.list.openNote("Chores")
 
         // Call on a checklist is "add item", not "edit the note".
-        press(KeyEvent.KEYCODE_CALL)
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.note.addChecklistItem()
+        app.capture.assertListening()
         emit("Wash the car")
-        centre()
+        app.capture.stop()
 
-        robot.onNodeWithText("Item added", substring = true).assertIsDisplayed()
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        centre()
+        app.capture.assertItemAdded()
+        app.capture.done()
 
         val note = notes().single()
         assertEquals(
@@ -300,45 +287,40 @@ class CaptureSavedItemsFlowTest {
             listOf("Bins", "Wash the car"),
             runBlocking { repository.getNote(note.id) }!!.activeItems.map { it.text },
         )
-        robot.onNodeWithText("Wash the car", substring = true).assertIsDisplayed()
+        app.composeRule.onNodeWithText("Wash the car", substring = true).assertIsDisplayed()
     }
 
     @Test
     fun `an appended item survives leaving the note and reopening it`() {
         runBlocking { repository.createChecklist("Chores", listOf("Bins")) }
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
-        press(KeyEvent.KEYCODE_CALL)
+        app.list.openNote("Chores")
+        app.note.addChecklistItem()
         emit("Wash the car")
-        centre()
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        centre()
-        robot.onNodeWithText("Wash the car", substring = true).assertExists()
+        app.capture.stop()
+        app.capture.done()
+        app.composeRule.onNodeWithText("Wash the car", substring = true).assertExists()
 
-        press(KeyEvent.KEYCODE_BACK)
-        robot.onNodeWithText("Chores").assertExists()
+        app.back()
+        app.composeRule.onNodeWithText("Chores").assertExists()
         // The list row's progress counter reads checked/total, so 0/2 over two
         // items proves the appended item is there and the row was re-read from
         // the database rather than kept in memory.
-        robot.onNodeWithText("0/2").assertExists()
+        app.composeRule.onNodeWithText("0/2").assertExists()
 
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
-        robot.onNodeWithText("[ ] Wash the car", substring = true).assertExists()
+        app.list.openNote("Chores")
+        app.composeRule.onNodeWithText("[ ] Wash the car", substring = true).assertExists()
     }
 
     @Test
     fun `undo on an appended item removes only the item just added`() {
         runBlocking { repository.createChecklist("Chores", listOf("Bins")) }
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
-        press(KeyEvent.KEYCODE_CALL)
+        app.list.openNote("Chores")
+        app.note.addChecklistItem()
         emit("Wash the car")
-        centre()
-        robot.onNodeWithText("Item added", substring = true).assertExists()
+        app.capture.stop()
+        app.composeRule.onNodeWithText("Item added", substring = true).assertExists()
 
-        press(KeyEvent.KEYCODE_DPAD_LEFT)
-        centre()
+        app.capture.undo()
 
         // Undo of an append deletes the appended item, not the whole note.
         val note = notes().single()
@@ -353,62 +335,62 @@ class CaptureSavedItemsFlowTest {
 
     @Test
     fun `Back with no speech cancels without creating a note`() {
-        press(KeyEvent.KEYCODE_CALL)
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.capture.start()
+        app.capture.assertListening()
 
         // With a blank transcript there is nothing to confirm discarding, so Back
         // cancels outright.
-        press(KeyEvent.KEYCODE_BACK)
+        app.back()
 
         assertTrue("an empty capture must not create a note", notes().isEmpty())
-        robot.onNodeWithText("No notes yet").assertIsDisplayed()
+        app.list.assertEmpty()
         assertTrue((voiceCapture as RecordingVoiceCapture).cancelled)
     }
 
     @Test
     fun `Back with captured speech asks first and the second Back discards`() {
-        press(KeyEvent.KEYCODE_CALL)
+        app.capture.start()
         emit("Something precious")
-        robot.onNodeWithText("Something precious").assertIsDisplayed()
+        app.composeRule.onNodeWithText("Something precious").assertIsDisplayed()
 
         // The first Back arms the confirmation; the capture stays put and the
         // transcript is still on screen. If it had discarded instead, the user
         // would lose speech to a single stray Back.
-        press(KeyEvent.KEYCODE_BACK)
-        robot.onNodeWithText("Press Back again to discard").assertIsDisplayed()
-        robot.onNodeWithText("Something precious").assertIsDisplayed()
+        app.back()
+        app.capture.assertDiscardPromptShown()
+        app.composeRule.onNodeWithText("Something precious").assertIsDisplayed()
         assertTrue("the armed confirmation must not save anything", notes().isEmpty())
 
         // The second Back is the confirmation.
-        press(KeyEvent.KEYCODE_BACK)
-        robot.onNodeWithText("No notes yet").assertIsDisplayed()
+        app.back()
+        app.list.assertEmpty()
         assertTrue("a discarded capture must not create a note", notes().isEmpty())
         assertTrue((voiceCapture as RecordingVoiceCapture).cancelled)
     }
 
     @Test
     fun `Back while a save is in flight is a no-op and the save still lands`() {
-        press(KeyEvent.KEYCODE_CALL)
+        app.capture.start()
         emit("Do not lose me")
 
         // Hold the flush window open: stop() has not reached Idle, so the
         // ViewModel is inside stopAndSave's wait and the screen must show it.
         val capture = voiceCapture as RecordingVoiceCapture
         capture.holdStop()
-        centre()
+        app.capture.stop()
 
-        robot.onNodeWithText("Saving…").assertIsDisplayed()
+        app.capture.assertSaving()
 
-        press(KeyEvent.KEYCODE_BACK)
+        app.back()
 
         // Back must not leave the screen while the save owns it, and nothing may
         // be written until the flush completes.
-        robot.onNodeWithText("Saving…").assertIsDisplayed()
+        app.capture.assertSaving()
         assertFalse("Back must not return to the list mid-save", onScreen("No notes yet"))
         assertEquals("no note may land before the flush completes", 0, notes().size)
 
         capture.releaseStop()
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Saved") }
+        app.capture.awaitSaved()
         assertEquals("the held save must land exactly once", 1, notes().size)
         assertEquals("Do not lose me", notes().single().title)
     }
@@ -418,7 +400,7 @@ class CaptureSavedItemsFlowTest {
         val application = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(application).denyPermissions(Manifest.permission.RECORD_AUDIO)
 
-        press(KeyEvent.KEYCODE_CALL)
+        app.capture.start()
 
         // The real launcher must put the platform's own permission request on the
         // wire, naming the microphone. A screen that quietly showed the fallback
@@ -427,8 +409,8 @@ class CaptureSavedItemsFlowTest {
         // assertion reads the captured copy.
         var requestCode = -1
         var requestIntent: Intent? = null
-        robot.waitUntil(timeoutMillis = 5_000) {
-            val started = shadowOf(robot.activity).nextStartedActivityForResult
+        app.await(timeoutMillis = 5_000) {
+            val started = shadowOf(app.activity).nextStartedActivityForResult
             if (started != null) {
                 requestCode = started.requestCode
                 requestIntent = started.intent
@@ -444,18 +426,18 @@ class CaptureSavedItemsFlowTest {
         )
 
         // The OS answers the request on the activity's real callback path.
-        robot.runOnUiThread {
-            robot.activity.onRequestPermissionsResult(
+        app.runOnUiThread {
+            app.activity.onRequestPermissionsResult(
                 requestCode,
                 arrayOf(Manifest.permission.RECORD_AUDIO),
                 intArrayOf(PackageManager.PERMISSION_DENIED),
             )
         }
-        robot.waitForIdle()
+        app.waitForIdle()
 
-        robot.onNodeWithText("Microphone permission needed.").assertIsDisplayed()
+        app.composeRule.onNodeWithText("Microphone permission needed.").assertIsDisplayed()
         // "Type instead" is both the button label and the hint label.
-        robot.onAllNodesWithText("Type instead")[0].assertIsDisplayed()
+        app.composeRule.onAllNodesWithText("Type instead")[0].assertIsDisplayed()
         assertTrue("a denied capture must not create a note", notes().isEmpty())
     }
 
@@ -467,17 +449,16 @@ class CaptureSavedItemsFlowTest {
             repository.createTextNote("Pre-existing")
             delay(10)
         }
-        robot.onNodeWithText("Pre-existing", substring = true).assertExists()
+        app.composeRule.onNodeWithText("Pre-existing", substring = true).assertExists()
 
-        press(KeyEvent.KEYCODE_CALL)
+        app.capture.start()
         emit("Second note")
-        centre()
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        centre()
+        app.capture.stop()
+        app.capture.done()
 
         assertEquals(2, notes().size)
-        robot.onNodeWithText("Pre-existing", substring = true).assertExists()
-        robot.onNodeWithText("Second note", substring = true).assertExists()
+        app.composeRule.onNodeWithText("Pre-existing", substring = true).assertExists()
+        app.composeRule.onNodeWithText("Second note", substring = true).assertExists()
         assertFalse(
             "the capture must not have replaced the existing note",
             notes().map { it.title }.contains("Pre-existing").not(),

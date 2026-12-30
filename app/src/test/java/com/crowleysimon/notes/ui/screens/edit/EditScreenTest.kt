@@ -1,7 +1,30 @@
 package com.crowleysimon.notes.ui.screens.edit
 
 import android.content.Context
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTestConfig
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -15,8 +38,8 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
-import com.crowleysimon.notes.testing.robots.EditScreenRobot
-import com.crowleysimon.notes.testing.robots.KeyboardContentRobotHost
+import com.crowleysimon.notes.testing.holdDigitsInOrder
+import com.crowleysimon.notes.testing.pressDigitsInOrder
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.Navigator
 import java.time.Clock
@@ -52,8 +75,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 class EditScreenTest {
     @get:Rule
-    val host = KeyboardContentRobotHost()
-    private val robot = EditScreenRobot(host)
+    val composeRule = createComposeRule(ComposeUiTestConfig(inputMode = InputMode.Keyboard))
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -102,7 +124,7 @@ class EditScreenTest {
         editViewModel: EditViewModel = viewModel,
     ) {
         closed = 0
-        robot.setContent {
+        composeRule.setContent {
             EditScreen(
                 noteId = noteId,
                 itemId = itemId,
@@ -129,8 +151,8 @@ class EditScreenTest {
     }
 
     private fun awaitText(text: String) {
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -140,10 +162,10 @@ class EditScreenTest {
         setScreen(noteId)
 
         awaitText("Call Mum about the shed")
-        robot.onNodeWithText(str(R.string.title_edit)).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.common_save)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.title_edit)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.common_save)).assertIsDisplayed()
         // A soft keyboard is up, so the Call/Star/Pound shortcuts must not fire.
-        robot.runOnIdle { assertFalse(controller.hardwareShortcutsEnabled) }
+        composeRule.runOnIdle { assertFalse(controller.hardwareShortcutsEnabled) }
     }
 
     /**
@@ -159,20 +181,20 @@ class EditScreenTest {
 
         // A literal, not R.string, so the test still compiles when the
         // production string addition is reverted for the failure proof.
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Note").fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Note").fetchSemanticsNodes().isNotEmpty()
         }
-        val field = robot.onNode(robot.hasSetTextAction())
+        val field = composeRule.onNode(hasSetTextAction())
         field.assertIsFocused()
-        robot.onNodeWithText("Note").assertIsDisplayed()
+        composeRule.onNodeWithText("Note").assertIsDisplayed()
 
         // The field must live inside the focus-ring container, not merely have
         // a placeholder rendered somewhere beside it.
-        robot.onNodeWithTag("edit-field-container").assertIsSelected()
-        field.assert(robot.hasAnyAncestor(robot.hasTestTag("edit-field-container")))
+        composeRule.onNodeWithTag("edit-field-container").assertIsSelected()
+        field.assert(hasAnyAncestor(hasTestTag("edit-field-container")))
 
         field.performTextInput("Milk")
-        robot.onNodeWithText("Note").assertDoesNotExist()
+        composeRule.onNodeWithText("Note").assertDoesNotExist()
         field.assertTextEquals("Milk")
     }
 
@@ -190,19 +212,19 @@ class EditScreenTest {
     fun keypadDigitsTypeLiterallyInTheEditorAndAHeldDigitAppendsOnce() {
         val noteId = runBlocking { repository.createTextNote("") }
         setScreen(noteId)
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Note").fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Note").fetchSemanticsNodes().isNotEmpty()
         }
-        val field = robot.onNode(robot.hasSetTextAction())
+        val field = composeRule.onNode(hasSetTextAction())
 
-        robot.pressDigitsInOrder()
+        composeRule.pressDigitsInOrder()
         field.assertTextEquals("0123456789")
 
         // The platform's own typed-key handling repeats for a held key, so
         // without consuming the repeats the field would hold one digit per
         // repeat instead of one per key.
         field.performTextClearance()
-        robot.holdDigitsInOrder()
+        composeRule.holdDigitsInOrder()
         field.assertTextEquals("0123456789")
     }
 
@@ -216,10 +238,10 @@ class EditScreenTest {
         // break, so while the caret is in the field the bar promises the one
         // key that hands focus to Save and names Back for what it really does.
         // The old `▲` claim is gone: Up never reached Save on the handset.
-        robot.onNodeWithText("Down").assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.hint_erase)).assertIsDisplayed()
-        robot.onNodeWithText("Close").assertDoesNotExist()
-        robot.onNodeWithText("▲").assertDoesNotExist()
+        composeRule.onNodeWithText("Down").assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.hint_erase)).assertIsDisplayed()
+        composeRule.onNodeWithText("Close").assertDoesNotExist()
+        composeRule.onNodeWithText("▲").assertDoesNotExist()
     }
 
     @Test
@@ -228,14 +250,14 @@ class EditScreenTest {
         setScreen(noteId)
         awaitText("Old body")
 
-        robot.pressKey(Key.DirectionDown)
-        robot.onNodeWithTag("edit-save").assertIsFocused()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag("edit-save").assertIsFocused()
 
         // Focus leaving the field drops the IME; the focused Save row is
         // self-evident, so the hint bar hides rather than stating OK/Back.
-        robot.onNodeWithTag("hint-bar").assertDoesNotExist()
-        robot.onNodeWithText("Down").assertDoesNotExist()
-        robot.onNodeWithText(str(R.string.hint_erase)).assertDoesNotExist()
+        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
+        composeRule.onNodeWithText("Down").assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.hint_erase)).assertDoesNotExist()
     }
 
     /**
@@ -251,16 +273,16 @@ class EditScreenTest {
         setScreen(noteId)
         awaitText("Old body")
 
-        val field = robot.onNode(robot.hasSetTextAction())
+        val field = composeRule.onNode(hasSetTextAction())
         field.performTextReplacement("alpha")
         field.assertIsFocused()
 
-        robot.pressKey(Key.DirectionDown)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
 
-        robot.onNodeWithTag("edit-save").assertIsFocused()
-        robot.pressKey(Key.DirectionCenter)
+        composeRule.onNodeWithTag("edit-save").assertIsFocused()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
 
-        robot.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
         assertEquals("alpha", runBlocking { repository.observeNote(noteId).first() }!!.note.body)
     }
 
@@ -275,11 +297,11 @@ class EditScreenTest {
         setScreen(noteId)
         awaitText("Old body")
 
-        val field = robot.onNode(robot.hasSetTextAction())
+        val field = composeRule.onNode(hasSetTextAction())
         field.performTextReplacement("alpha")
         field.performImeAction()
 
-        robot.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
         assertEquals("alpha", runBlocking { repository.observeNote(noteId).first() }!!.note.body)
     }
 
@@ -295,10 +317,10 @@ class EditScreenTest {
         setScreen(noteId)
         awaitText("Old body")
 
-        robot.onNodeWithText(str(R.string.hint_erase)).performClick()
+        composeRule.onNodeWithText(str(R.string.hint_erase)).performClick()
 
-        robot.onNode(robot.hasSetTextAction()).assertTextEquals("Old bod")
-        robot.runOnIdle { assertEquals(0, closed) }
+        composeRule.onNode(hasSetTextAction()).assertTextEquals("Old bod")
+        composeRule.runOnIdle { assertEquals(0, closed) }
     }
 
     /**
@@ -313,20 +335,20 @@ class EditScreenTest {
         val noteId = runBlocking { repository.createTextNote("") }
         setScreen(noteId)
 
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Down").fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Down").fetchSemanticsNodes().isNotEmpty()
         }
-        robot.onNodeWithText(str(R.string.hint_erase)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.hint_erase)).assertDoesNotExist()
 
-        val field = robot.onNode(robot.hasSetTextAction())
+        val field = composeRule.onNode(hasSetTextAction())
         field.performTextInput("ab")
         field.assertTextEquals("ab")
 
-        robot.onNodeWithText(str(R.string.hint_erase)).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.hint_erase)).performClick()
+        composeRule.onNodeWithText(str(R.string.hint_erase)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.hint_erase)).performClick()
 
         field.assertTextEquals("a")
-        robot.runOnIdle { assertEquals(0, closed) }
+        composeRule.runOnIdle { assertEquals(0, closed) }
     }
 
     /**
@@ -342,27 +364,27 @@ class EditScreenTest {
         setScreen(noteId)
         awaitText("Old body")
 
-        val field = robot.onNode(robot.hasSetTextAction())
+        val field = composeRule.onNode(hasSetTextAction())
         field.assertTextEquals("Old body")
         assertEquals(
             TextRange("Old body".length),
-            field.textSelectionRange(),
+            field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
         )
 
         field.performTextClearance()
         field.performTextInput("alpha")
         field.assertTextEquals("alpha")
 
-        robot.pressKey(Key.DirectionDown)
-        robot.onNodeWithTag("edit-save").assertIsFocused()
-        robot.pressKey(Key.DirectionDown)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag("edit-save").assertIsFocused()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
 
         field.assertIsFocused()
         field.performTextInput("bravo")
         field.assertTextEquals("alphabravo")
         assertEquals(
             TextRange("alphabravo".length),
-            field.textSelectionRange(),
+            field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
         )
     }
 
@@ -372,10 +394,10 @@ class EditScreenTest {
         setScreen(noteId)
         awaitText("Old body")
 
-        robot.onNodeWithText("Old body").performTextReplacement("New body")
-        robot.onNodeWithText(str(R.string.common_save)).performClick()
+        composeRule.onNodeWithText("Old body").performTextReplacement("New body")
+        composeRule.onNodeWithText(str(R.string.common_save)).performClick()
 
-        robot.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
         assertEquals("New body", runBlocking { repository.observeNote(noteId).first() }!!.note.body)
     }
 
@@ -387,14 +409,14 @@ class EditScreenTest {
         setScreen(listId, itemId)
 
         awaitText("Eggz")
-        robot.onNodeWithText(str(R.string.title_edit_item)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.title_edit_item)).assertIsDisplayed()
         // The item text, not the checklist title, is what is being edited.
-        robot.onNodeWithText(str(R.string.title_edit)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.title_edit)).assertDoesNotExist()
 
-        robot.onNodeWithText("Eggz").performTextReplacement("Eggs")
-        robot.onNodeWithText(str(R.string.common_save)).performClick()
+        composeRule.onNodeWithText("Eggz").performTextReplacement("Eggs")
+        composeRule.onNodeWithText(str(R.string.common_save)).performClick()
 
-        robot.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
         assertEquals(
             listOf("Eggs"),
             runBlocking { repository.observeNote(listId).first()!! }.activeItems.map { it.text },
@@ -423,13 +445,13 @@ class EditScreenTest {
         // The screen is up, but the note has not emitted: the field is still
         // empty and shows its placeholder, not the stored body.
         awaitText(str(R.string.title_edit))
-        robot.onNodeWithText("Stored body").assertDoesNotExist()
-        robot.onNodeWithText("Note").assertIsDisplayed()
+        composeRule.onNodeWithText("Stored body").assertDoesNotExist()
+        composeRule.onNodeWithText("Note").assertIsDisplayed()
 
-        robot.onNodeWithText(str(R.string.common_save)).performClick()
+        composeRule.onNodeWithText(str(R.string.common_save)).performClick()
 
         // Nothing was written: the stored body survives and the note exists.
-        robot.waitUntil(timeoutMillis = 5_000) { closed == 1 }
+        composeRule.waitUntil(timeoutMillis = 5_000) { closed == 1 }
         assertEquals(
             "Stored body",
             runBlocking { repository.getNote(noteId) }!!.note.body,
@@ -449,26 +471,26 @@ class EditScreenTest {
         setScreen(listId, newItem = true)
 
         awaitText(str(R.string.title_edit_item))
-        val field = robot.onNode(robot.hasSetTextAction())
+        val field = composeRule.onNode(hasSetTextAction())
         field.performTextReplacement("Buy milk")
         field.assertTextEquals("Buy milk")
 
         // The parent note goes away under the open editor.
         runBlocking { repository.deleteNote(listId) }
 
-        robot.onNodeWithText(str(R.string.common_save)).performClick()
+        composeRule.onNodeWithText(str(R.string.common_save)).performClick()
 
         // A literal, not R.string, so the test still compiles when the
         // production string addition is reverted for the failure proof.
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Save failed — note not found")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Save failed — note not found")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        robot.onNodeWithText("Save failed — note not found").assertIsDisplayed()
-        robot.onNodeWithTag("edit-save-error").assertIsDisplayed()
+        composeRule.onNodeWithText("Save failed — note not found").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit-save-error").assertIsDisplayed()
         // No false "saved" pop, and the typed text is still there to retry
         // with or discard explicitly.
-        robot.runOnIdle { assertEquals(0, closed) }
-        robot.onNode(robot.hasSetTextAction()).assertTextEquals("Buy milk")
+        composeRule.runOnIdle { assertEquals(0, closed) }
+        composeRule.onNode(hasSetTextAction()).assertTextEquals("Buy milk")
     }
 }

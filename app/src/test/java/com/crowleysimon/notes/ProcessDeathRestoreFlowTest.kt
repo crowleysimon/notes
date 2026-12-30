@@ -2,13 +2,10 @@ package com.crowleysimon.notes
 
 import android.Manifest
 import android.app.Application
-import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
-import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.robots.MainActivityHost
-import com.crowleysimon.notes.testing.robots.ProcessDeathRobot
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -16,7 +13,6 @@ import javax.inject.Inject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -46,8 +42,7 @@ class ProcessDeathRestoreFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = MainActivityHost()
-    private val robot = ProcessDeathRobot(host)
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -63,52 +58,24 @@ class ProcessDeathRestoreFlowTest {
         runBlocking { database.clearAllTables() }
     }
 
-    private fun press(keyCode: Int) {
-        robot.runOnUiThread { robot.activity.dispatchKey(keyCode) }
-        robot.waitForIdle()
-    }
-
-    private fun onScreen(text: String): Boolean =
-        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
-
-    /**
-     * The editor is only "up" when its own header, its own hint text and its
-     * field are showing: the note screen's hint bar also carries the word
-     * "Edit", so the header alone would not separate the two screens.
-     */
-    private fun assertInEditor() {
-        robot.onNodeWithText("Edit").assertExists()
-        assertTrue(
-            "the editor's Save hint must be showing",
-            onScreen("Save · changes are kept"),
-        )
-        assertTrue(
-            "the editor must have a text field",
-            robot.onAllNodes(robot.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty(),
-        )
-    }
-
     @Test
     fun `the editor and its draft survive recreation`() {
         val id = runBlocking { repository.createTextNote(STORED_TITLE) }
         runBlocking { delay(10) }
 
-        robot.onNodeWithText(STORED_TITLE).performClick()
-        robot.waitForIdle()
-        press(KeyEvent.KEYCODE_CALL)
-        assertInEditor()
+        app.list.openNote(STORED_TITLE)
+        app.note.openEditor()
+        app.edit.assertShown()
 
-        robot.onNode(robot.hasSetTextAction()).performTextReplacement(TYPED_DRAFT)
-        robot.waitForIdle()
+        app.edit.replaceText(TYPED_DRAFT)
 
-        robot.scenario.recreate()
-        robot.waitForIdle()
+        app.recreate()
 
         // Both halves must be saveable: without the stack the editor never
         // recomposes, and without the draft it comes back showing the stored
         // body.
-        assertInEditor()
-        robot.onNode(robot.hasSetTextAction()).assertTextEquals(TYPED_DRAFT)
+        app.edit.assertShown()
+        app.edit.assertFieldText(TYPED_DRAFT)
         assertEquals(
             "the draft is still unsaved — the editor was restored, not written",
             STORED_TITLE,

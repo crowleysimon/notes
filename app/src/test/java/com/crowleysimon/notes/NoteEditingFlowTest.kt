@@ -3,13 +3,13 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.view.KeyEvent
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NoteKind
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
-import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.robots.ActivityRobotHost
-import com.crowleysimon.notes.testing.robots.NoteEditingRobot
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -56,8 +56,7 @@ class NoteEditingFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = ActivityRobotHost.keyboardWithInfiniteTimeout<MainActivity>()
-    private val robot = NoteEditingRobot(host)
+    val app = NotesAppRobot.keyboardWithInfiniteTimeout()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -73,15 +72,8 @@ class NoteEditingFlowTest {
         runBlocking { database.clearAllTables() }
     }
 
-    private fun press(keyCode: Int, repeatCount: Int = 0) {
-        robot.runOnUiThread { robot.activity.dispatchKey(keyCode, repeatCount) }
-        robot.waitForIdle()
-    }
-
-    private fun centre(repeatCount: Int = 0) = press(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount)
-
     private fun onScreen(text: String): Boolean =
-        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun notes() = runBlocking { repository.observeNotes().first() }
 
@@ -97,51 +89,24 @@ class NoteEditingFlowTest {
         return id
     }
 
-    /**
-     * Assert the editor is really up before typing into it.
-     *
-     * "Edit" on its own proves nothing: the note screen's hint bar labels both
-     * OK and Call "Edit", so a passing `robot.onNodeWithText("Edit")` there would
-     * happily report success while the field is 200 lines away. The editor has
-     * its own header and its own hint text, and the note screen has neither.
-     */
-    private fun assertInEditor(item: Boolean = false) {
-        val title = if (item) "Edit item" else "Edit"
-        robot.onNodeWithText(title).assertExists()
-        assertTrue(
-            "the editor's Save hint must be showing",
-            onScreen("Save · changes are kept"),
-        )
-        assertTrue("the editor must have a text field", onScreenField())
-    }
-
-    private fun onScreenField(): Boolean =
-        robot.onAllNodes(robot.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
-
-    /** Replaces the editor field's contents, then waits for the draft to land. */
-    private fun typeIntoField(text: String) {
-        robot.onNode(robot.hasSetTextAction()).performTextReplacement(text)
-        robot.waitForIdle()
-    }
-
     // ---------------------------------------------------------- creating a note
 
     @Test
     fun `a text note typed in the editor is in the database when the editor closes`() {
-        robot.onNodeWithText("No notes yet").assertExists()
+        app.composeRule.onNodeWithText("No notes yet").assertExists()
 
         // More -> New text note lands in the editor for a brand new note. The
         // More rows carry a number prefix, so match the label as a substring.
-        press(KeyEvent.KEYCODE_STAR)
-        robot.onNodeWithText("New text note", substring = true).assertExists()
-        press(KeyEvent.KEYCODE_1)
-        assertInEditor()
+        app.list.openMore()
+        app.composeRule.onNodeWithText("New text note", substring = true).assertExists()
+        app.more.newTextNoteByShortcut()
+        app.edit.assertShown()
 
-        typeIntoField("Milk\nBuy bread")
+        app.edit.replaceText("Milk\nBuy bread")
 
         // Back is the editor's save-and-close.
-        press(KeyEvent.KEYCODE_BACK)
-        robot.onNodeWithText("No notes yet").assertDoesNotExist()
+        app.edit.saveAndClose()
+        app.composeRule.onNodeWithText("No notes yet").assertDoesNotExist()
 
         val stored = notes().single()
         assertEquals("the title is the note's first line", "Milk", stored.title)
@@ -156,16 +121,16 @@ class NoteEditingFlowTest {
 
     @Test
     fun `an empty note abandoned from the editor is not saved`() {
-        press(KeyEvent.KEYCODE_STAR)
-        press(KeyEvent.KEYCODE_1)
-        assertInEditor()
+        app.list.openMore()
+        app.more.newTextNoteByShortcut()
+        app.edit.assertShown()
 
         // Back with a blank body on a blank text note deletes it rather than
         // leaving a "(Empty note)" behind.
-        press(KeyEvent.KEYCODE_BACK)
+        app.edit.saveAndClose()
 
         assertTrue("an abandoned empty note must not be stored", notes().isEmpty())
-        robot.onNodeWithText("No notes yet").assertExists()
+        app.composeRule.onNodeWithText("No notes yet").assertExists()
     }
 
     /**
@@ -178,27 +143,26 @@ class NoteEditingFlowTest {
     @Test
     fun `the editor takes field focus and disables hardware shortcuts until dispose`() {
         seedTextNote("Old title")
-        robot.onNodeWithText("Old title").performClick()
-        robot.waitForIdle()
-        press(KeyEvent.KEYCODE_CALL)
-        assertInEditor()
+        app.list.openNote("Old title")
+        app.note.openEditor()
+        app.edit.assertShown()
 
-        robot.onNode(robot.hasSetTextAction()).assertIsFocused()
+        app.edit.assertFieldFocused()
         assertFalse(
             "the editor's gate must disable hardware shortcuts while editing",
-            robot.activity.controller!!.hardwareShortcutsEnabled,
+            app.activity.controller!!.hardwareShortcutsEnabled,
         )
         assertTrue(
             "Call is consumed even while editing so the system dialer never launches",
-            keyConsumed(KeyEvent.KEYCODE_CALL),
+            app.keyConsumed(KeyEvent.KEYCODE_CALL),
         )
         assertTrue("and stay in the editor", onScreen("Save · changes are kept"))
 
-        press(KeyEvent.KEYCODE_BACK)
+        app.edit.saveAndClose()
         assertTrue("the note screen must be back", onScreen("Edit"))
         assertTrue(
             "the note screen must consume Call again once the gate is restored",
-            keyConsumed(KeyEvent.KEYCODE_CALL),
+            app.keyConsumed(KeyEvent.KEYCODE_CALL),
         )
         assertTrue("and Call opens the editor", onScreen("Save · changes are kept"))
     }
@@ -206,48 +170,39 @@ class NoteEditingFlowTest {
     @Test
     fun `held Call in Find is consumed unconditionally without launching dialer`() {
         seedTextNote("Shopping list")
-        press(KeyEvent.KEYCODE_POUND)
+        app.list.openFind()
         assertTrue("Find screen opened", onScreen("Find:"))
 
         var downConsumed = false
         var heldConsumed = false
-        robot.runOnUiThread {
-            downConsumed = robot.activity.onKeyDown(
+        app.runOnUiThread {
+            downConsumed = app.activity.onKeyDown(
                 KeyEvent.KEYCODE_CALL,
                 KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CALL, 0),
             )
-            heldConsumed = robot.activity.onKeyDown(
+            heldConsumed = app.activity.onKeyDown(
                 KeyEvent.KEYCODE_CALL,
                 KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CALL, 2),
             )
         }
-        robot.waitForIdle()
+        app.waitForIdle()
         assertTrue("initial Call in Find must be consumed", downConsumed)
         assertTrue("held Call in Find must be consumed", heldConsumed)
         assertTrue("still on Find screen", onScreen("Find:"))
-    }
-
-    /** Dispatches a press and reports whether the app consumed the ACTION_DOWN. */
-    private fun keyConsumed(keyCode: Int): Boolean {
-        var consumed = false
-        robot.runOnUiThread { consumed = robot.activity.dispatchKey(keyCode) }
-        robot.waitForIdle()
-        return consumed
     }
 
     @Test
     fun `editing a note body through the editor updates the stored row`() {
         val id = seedTextNote("Old title")
 
-        robot.onNodeWithText("Old title").performClick()
-        robot.waitForIdle()
-        press(KeyEvent.KEYCODE_CALL)
-        assertInEditor()
+        app.list.openNote("Old title")
+        app.note.openEditor()
+        app.edit.assertShown()
 
         // The field is seeded with the stored body, so a fresh text input
         // replaces it.
-        typeIntoField("New title\nNew body")
-        press(KeyEvent.KEYCODE_BACK)
+        app.edit.replaceText("New title\nNew body")
+        app.edit.saveAndClose()
 
         val stored = notes().single()
         assertEquals("New title", stored.title)
@@ -267,20 +222,19 @@ class NoteEditingFlowTest {
     fun `Down focuses Save and OK commits the typed body without Back`() {
         val id = seedTextNote("Old title")
 
-        robot.onNodeWithText("Old title").performClick()
-        robot.waitForIdle()
-        press(KeyEvent.KEYCODE_CALL)
-        assertInEditor()
+        app.list.openNote("Old title")
+        app.note.openEditor()
+        app.edit.assertShown()
 
-        typeIntoField("alpha")
-        robot.onNode(robot.hasSetTextAction()).assertIsFocused()
+        app.edit.replaceText("alpha")
+        app.edit.assertFieldFocused()
 
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        robot.onNodeWithTag("edit-save").assertIsFocused()
+        app.edit.focusSave()
+        app.edit.assertSaveButtonFocused()
 
-        centre()
+        app.edit.confirmSave()
 
-        robot.waitUntil(timeoutMillis = 5_000) { !onScreenField() }
+        app.edit.awaitClosed()
         assertEquals(
             "OK on Save must commit the typed body",
             "alpha",
@@ -297,22 +251,21 @@ class NoteEditingFlowTest {
         seedTextNote("Middle note")
         seedTextNote("Newest note")
 
-        robot.onNodeWithText("Target note").performClick()
-        robot.waitForIdle()
-        press(KeyEvent.KEYCODE_CALL)
-        assertInEditor()
-        typeIntoField("Rewritten\nBody")
+        app.list.openNote("Target note")
+        app.note.openEditor()
+        app.edit.assertShown()
+        app.edit.replaceText("Rewritten\nBody")
         // The editor's Back saves and pops to the note; a second Back returns to the
         // list, which is where the ordering claim has to be read.
-        press(KeyEvent.KEYCODE_BACK)
-        press(KeyEvent.KEYCODE_BACK)
+        app.edit.saveAndClose()
+        app.back()
 
         // Row 0 was "Newest note" before the edit and is what OK opens, so landing
         // on "Rewritten" proves the ordering, not merely the presence of the text.
-        robot.onNodeWithText("Newest note").assertExists()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_UP)
-        centre()
+        app.composeRule.onNodeWithText("Newest note").assertExists()
+        app.list.moveDown()
+        app.list.moveUp()
+        app.list.openFocused()
         assertTrue("the edited note should be row 0", onScreen("Rewritten"))
         assertEquals("Rewritten", notes().first().title)
         assertEquals(edited, notes().first().id)
@@ -324,14 +277,12 @@ class NoteEditingFlowTest {
     fun `ticking a checklist item persists in the database`() {
         val id = seedChecklist("Chores", listOf("Bins", "Wash"))
 
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
-        robot.onNodeWithText("[ ] Bins", substring = true).assertExists()
+        app.list.openNote("Chores")
+        app.composeRule.onNodeWithText("[ ] Bins", substring = true).assertExists()
 
-        centre()
-        robot.waitForIdle()
+        app.note.toggleFocusedItem()
 
-        robot.onNodeWithText("[x] Bins", substring = true).assertExists()
+        app.composeRule.onNodeWithText("[x] Bins", substring = true).assertExists()
         val item = runBlocking { repository.getNote(id) }!!.activeItems.single { it.text == "Bins" }
         assertTrue("the tick must be persisted, not just rendered", item.checked)
         assertEquals("one of two items is done", 1, notes().single().checkedCount)
@@ -342,23 +293,20 @@ class NoteEditingFlowTest {
     fun `a ticked item survives leaving the note and coming back`() {
         val id = seedChecklist("Chores", listOf("Bins", "Wash"))
 
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
-        centre()
-        robot.waitForIdle()
+        app.list.openNote("Chores")
+        app.note.toggleFocusedItem()
         assertTrue(onScreen("[x] Bins"))
 
-        press(KeyEvent.KEYCODE_BACK)
-        robot.onNodeWithText("Chores").assertExists()
+        app.back()
+        app.composeRule.onNodeWithText("Chores").assertExists()
         // The list row carries the progress counter, so 1/2 on screen means the
         // screen re-read the tick from the database rather than keeping it in
         // memory.
-        robot.onNodeWithText("1/2").assertExists()
+        app.composeRule.onNodeWithText("1/2").assertExists()
 
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
+        app.list.openNote("Chores")
 
-        robot.onNodeWithText("[x] Bins", substring = true).assertExists()
+        app.composeRule.onNodeWithText("[x] Bins", substring = true).assertExists()
         assertTrue(
             "and it is still checked in the database",
             runBlocking { repository.getNote(id) }!!.activeItems.single { it.text == "Bins" }.checked,
@@ -369,23 +317,21 @@ class NoteEditingFlowTest {
     fun `ticking every item marks the note done and Back keeps it`() {
         val id = seedChecklist("Chores", listOf("Bins", "Wash", "Vacuum"))
 
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
+        app.list.openNote("Chores")
 
         // Row 0, then down to rows 1 and 2, ticking each.
-        centre()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
-        robot.waitForIdle()
+        app.note.toggleFocusedItem()
+        app.note.moveDown()
+        app.note.toggleFocusedItem()
+        app.note.moveDown()
+        app.note.toggleFocusedItem()
 
         assertTrue(onScreen("3/3"))
         assertEquals(3, notes().single().checkedCount)
 
         // Back on a fully-ticked, titled checklist must not delete it: the
         // delete-on-back rule only fires for a blank title with no items.
-        press(KeyEvent.KEYCODE_BACK)
+        app.back()
         assertEquals("a titled checklist must survive Back", 1, notes().size)
         assertTrue(
             "with every tick still stored",
@@ -398,20 +344,19 @@ class NoteEditingFlowTest {
         val id = seedChecklist("Chores", listOf("Bins"))
         val itemId = runBlocking { repository.getNote(id) }!!.activeItems.single().id
 
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
+        app.list.openNote("Chores")
         // The focused row is the first item, and Star with a focused item opens
         // the item-scoped menu.
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.openMore()
         // With a focused item the note menu is Remind / Edit item / Delete item /
         // Pin / Edit title / Delete note, so row 1 is "Edit item".
-        robot.onNodeWithText("Edit item", substring = true).assertExists()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
-        assertInEditor(item = true)
+        app.composeRule.onNodeWithText("Edit item", substring = true).assertExists()
+        app.more.moveDown()
+        app.more.confirmFocused()
+        app.edit.assertShown(item = true)
 
-        typeIntoField("Take the bins out")
-        press(KeyEvent.KEYCODE_BACK)
+        app.edit.replaceText("Take the bins out")
+        app.edit.saveAndClose()
 
         val item = runBlocking { repository.getNote(id) }!!.activeItems.single()
         assertEquals("the same row must be edited, not a new one", itemId, item.id)
@@ -423,14 +368,13 @@ class NoteEditingFlowTest {
     fun `a blank item edit keeps the item rather than deleting it`() {
         val id = seedChecklist("Chores", listOf("Bins"))
 
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitForIdle()
-        press(KeyEvent.KEYCODE_STAR)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
-        assertInEditor(item = true)
-        robot.onNode(robot.hasSetTextAction()).performTextClearance()
-        press(KeyEvent.KEYCODE_BACK)
+        app.list.openNote("Chores")
+        app.note.openMore()
+        app.more.moveDown()
+        app.more.confirmFocused()
+        app.edit.assertShown(item = true)
+        app.edit.clearText()
+        app.edit.saveAndClose()
 
         val items = runBlocking { repository.getNote(id) }!!.activeItems
         assertEquals("a blank edit must not delete the row", 1, items.size)
@@ -449,13 +393,13 @@ class NoteEditingFlowTest {
     fun `an empty checklist is discarded when you back out of it`() {
         // More -> New checklist creates a titled-less, item-less checklist and
         // opens it. Backing out of that must not leave a stub in the database.
-        press(KeyEvent.KEYCODE_STAR)
-        press(KeyEvent.KEYCODE_2)
-        robot.onNodeWithText("Checklist").assertExists()
+        app.list.openMore()
+        app.more.newChecklistByShortcut()
+        app.composeRule.onNodeWithText("Checklist").assertExists()
 
-        press(KeyEvent.KEYCODE_BACK)
+        app.back()
 
         assertTrue("an untouched empty checklist must be discarded", notes().isEmpty())
-        robot.onNodeWithText("No notes yet").assertExists()
+        app.composeRule.onNodeWithText("No notes yet").assertExists()
     }
 }

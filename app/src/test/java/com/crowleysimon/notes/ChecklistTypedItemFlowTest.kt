@@ -3,14 +3,14 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
-import android.view.KeyEvent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.robots.ChecklistFlowRobot
-import com.crowleysimon.notes.testing.robots.ActivityRobotHost
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -48,8 +48,7 @@ class ChecklistTypedItemFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = ActivityRobotHost.keyboardWithInfiniteTimeout<MainActivity>()
-    private val robot = ChecklistFlowRobot(host)
+    val app = NotesAppRobot.keyboardWithInfiniteTimeout()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -65,16 +64,8 @@ class ChecklistTypedItemFlowTest {
         runBlocking { database.clearAllTables() }
     }
 
-    private fun press(keyCode: Int) {
-        robot.runOnUiThread { robot.activity.dispatchKey(keyCode) }
-        robot.waitForIdle()
-    }
-
     private fun onScreen(text: String): Boolean =
-        robot.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
-
-    private fun onScreenField(): Boolean =
-        robot.onAllNodes(robot.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun notes() = runBlocking { repository.observeNotes().first() }
 
@@ -87,47 +78,45 @@ class ChecklistTypedItemFlowTest {
         val listCountBefore = notes().size
         assertEquals("the seed is one list row", 1, listCountBefore)
 
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Chores") }
-        robot.onNodeWithText("Chores").performClick()
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("[ ] Bins") }
+        app.list.openNote("Chores")
+        app.note.awaitItemUnchecked("Bins")
 
         // Denied before Call is chosen, so the capture screen requests the
         // microphone and then falls back to the typed path.
         shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .denyPermissions(Manifest.permission.RECORD_AUDIO)
 
-        press(KeyEvent.KEYCODE_CALL)
+        app.note.addChecklistItem()
 
         var requestCode = -1
-        robot.waitUntil(timeoutMillis = 5_000) {
-            val started = shadowOf(robot.activity).nextStartedActivityForResult
+        app.await(timeoutMillis = 5_000) {
+            val started = shadowOf(app.activity).nextStartedActivityForResult
             if (started != null) requestCode = started.requestCode
             started?.intent?.action == REQUEST_PERMISSIONS
         }
-        robot.runOnUiThread {
-            robot.activity.onRequestPermissionsResult(
+        app.runOnUiThread {
+            app.activity.onRequestPermissionsResult(
                 requestCode,
                 arrayOf(Manifest.permission.RECORD_AUDIO),
                 intArrayOf(PackageManager.PERMISSION_DENIED),
             )
         }
-        robot.waitForIdle()
-        robot.waitUntil(timeoutMillis = 5_000) {
+        app.waitForIdle()
+        app.await(timeoutMillis = 5_000) {
             onScreen("Microphone permission needed.")
         }
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Type instead") }
+        app.capture.awaitTypeInstead()
+        app.capture.tapTypeInstead()
 
-        robot.onAllNodesWithText("Type instead")[0].performClick()
-
-        robot.waitUntil(timeoutMillis = 5_000) { onScreenField() }
-        robot.waitUntil(timeoutMillis = 5_000) { onScreen("Edit item") }
-        robot.onNodeWithText("Edit item").assertIsDisplayed()
-        robot.onNode(robot.hasSetTextAction()).performTextReplacement("typeditem")
-        robot.onNodeWithText("Save").performClick()
+        app.edit.awaitShown()
+        app.await(timeoutMillis = 5_000) { onScreen("Edit item") }
+        app.composeRule.onNodeWithText("Edit item").assertIsDisplayed()
+        app.edit.replaceText("typeditem")
+        app.edit.tapSave()
 
         // Save closes the item editor; the item must have landed in the
         // checklist, not in a new note beside it.
-        robot.waitUntil(timeoutMillis = 5_000) { !onScreenField() }
+        app.edit.awaitClosed()
 
         val stored = runBlocking { repository.getNote(checklistId) }
         assertNotNull("the checklist must still exist", stored)
@@ -141,12 +130,8 @@ class ChecklistTypedItemFlowTest {
         assertEquals("typing must not add a standalone note", listCountBefore, list.size)
         assertEquals(checklistId, list.single().id)
         assertEquals(4, list.single().itemCount)
-        // ScreenHeader prefixes its subtitle with two spaces. Target that
-        // exact text so the off-screen list row's "0/4" cannot match instead.
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onNodeWithText("  0/4").isDisplayed()
-        }
-        robot.onNodeWithText("  0/4").assertIsDisplayed()
+        app.note.awaitProgress(0, 4)
+        app.note.assertProgress(0, 4)
     }
 
     private companion object {

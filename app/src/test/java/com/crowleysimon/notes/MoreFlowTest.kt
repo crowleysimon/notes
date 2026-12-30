@@ -1,9 +1,12 @@
 package com.crowleysimon.notes
 
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
-import com.crowleysimon.notes.testing.robots.MainActivityHost
-import com.crowleysimon.notes.testing.robots.MoreFlowRobot
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -27,8 +30,7 @@ class MoreFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = MainActivityHost()
-    private val robot = MoreFlowRobot(host)
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -45,52 +47,40 @@ class MoreFlowTest {
     @Test
     fun deleteNoteAsksForConfirmation() {
         runBlocking { repository.createTextNote("Call Mum") }
-        openNote("Call Mum")
+        app.list.openNote("Call Mum")
 
-        robot.onNodeWithText("More").performClick()
-        robot.onNodeWithText("Delete note", substring = true).performClick()
-        robot.onNodeWithText("Delete note?").assertIsDisplayed()
+        app.composeRule.onNodeWithText("More").performClick()
+        app.more.selectOption("Delete note")
+        app.more.awaitDeleteNoteDialog()
         assertEquals(1, runBlocking { repository.observeNotes().first() }.size)
 
-        robot.onNode(robot.hasText("Cancel") and robot.isEnabled()).performClick()
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Delete note?").fetchSemanticsNodes().isEmpty()
-        }
+        app.more.cancelDeleteDialog("Delete note?")
         assertEquals(1, runBlocking { repository.observeNotes().first() }.size)
 
-        robot.onNodeWithText("Delete note", substring = true).performClick()
-        robot.onNodeWithText("Delete").performClick()
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("No notes yet").fetchSemanticsNodes().isNotEmpty()
-        }
+        app.more.selectOption("Delete note")
+        app.more.confirmDeleteDialog()
+        app.list.awaitEmpty()
         assertTrue(runBlocking { repository.observeNotes().first() }.isEmpty())
     }
 
     @Test
     fun itemMenuOffersEditAndDelete() {
         runBlocking { repository.createChecklist("Chores", listOf("Bins")) }
-        openNote("Chores")
+        app.list.openNote("Chores")
 
-        robot.onNodeWithText("More").performClick()
+        app.composeRule.onNodeWithText("More").performClick()
 
-        robot.onNodeWithText("Edit item", substring = true).assertIsDisplayed()
-        robot.onNodeWithText("Delete item", substring = true).assertIsDisplayed()
-        robot.onNodeWithText("Edit title", substring = true).assertIsDisplayed()
+        app.composeRule.onNodeWithText("Edit item", substring = true).assertIsDisplayed()
+        app.composeRule.onNodeWithText("Delete item", substring = true).assertIsDisplayed()
+        app.composeRule.onNodeWithText("Edit title", substring = true).assertIsDisplayed()
 
-        robot.onNodeWithText("Delete item", substring = true).performClick()
-        robot.onNodeWithText("Delete item?").assertIsDisplayed()
-        robot.onNodeWithText("Delete").performClick()
+        app.more.selectOption("Delete item")
+        app.more.awaitDeleteItemDialog()
+        app.more.confirmDeleteDialog()
 
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Bins", substring = true).fetchSemanticsNodes().isEmpty()
+        app.await(timeoutMillis = 5_000) {
+            app.composeRule.onAllNodesWithText("Bins", substring = true).fetchSemanticsNodes().isEmpty()
         }
         assertEquals(0, runBlocking { repository.observeNotes().first().single().itemCount })
-    }
-
-    private fun openNote(title: String) {
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
-        }
-        robot.onNodeWithText(title).performClick()
     }
 }

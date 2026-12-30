@@ -3,12 +3,12 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.content.Intent
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.di.RecordingVoiceCapture
-import com.crowleysimon.notes.testing.robots.CaptureRobot
-import com.crowleysimon.notes.testing.robots.MainActivityHost
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import com.crowleysimon.notes.voice.VoiceCapture
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -36,8 +36,7 @@ class CaptureFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val host = MainActivityHost()
-    private val robot = CaptureRobot(host)
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var voiceCapture: VoiceCapture
@@ -62,42 +61,42 @@ class CaptureFlowTest {
 
     @Test
     fun dictationSavesAndOffersUndo() {
-        robot.onNodeWithText("Call").performClick()
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.capture.startByTap()
+        app.capture.assertListening()
 
-        robot.runOnIdle {
+        app.runOnIdle {
             (voiceCapture as RecordingVoiceCapture).emit("Call Mum tomorrow")
         }
 
-        robot.onNodeWithText("Stop").performClick()
-        robot.onNodeWithText("Saved", substring = true).assertIsDisplayed()
-        robot.onNodeWithText("Undo").assertIsDisplayed()
+        app.capture.stopByTap()
+        app.capture.assertSaved()
+        app.capture.assertUndoOffered()
     }
 
     @Test
     fun dictationDiscardsWhenNotificationIntentNavigatesAwayWithNoSpeech() {
-        robot.onNodeWithText("Call").performClick()
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.capture.startByTap()
+        app.capture.assertListening()
         val capture = voiceCapture as RecordingVoiceCapture
 
         navigateAwayToNote()
 
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText("Note not found").fetchSemanticsNodes().isNotEmpty()
+        app.await(timeoutMillis = 5_000) {
+            app.composeRule.onAllNodesWithText("Note not found").fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(capture.cancelled)
     }
 
     @Test
     fun dictationSavesWhenNotificationIntentNavigatesAwayWithSpeech() {
-        robot.onNodeWithText("Call").performClick()
-        robot.onNodeWithText("Listening", substring = true).assertIsDisplayed()
+        app.capture.startByTap()
+        app.capture.assertListening()
         val capture = voiceCapture as RecordingVoiceCapture
-        robot.runOnIdle { capture.emit("Call Mum tomorrow") }
+        app.runOnIdle { capture.emit("Call Mum tomorrow") }
 
         navigateAwayToNote()
 
-        robot.waitUntil(timeoutMillis = 5_000) { capture.stopped }
+        app.await(timeoutMillis = 5_000) { capture.stopped }
         assertFalse(capture.cancelled)
         val notes = runBlocking {
             withTimeout(5_000) { repository.observeNotes().first { it.isNotEmpty() } }
@@ -106,9 +105,9 @@ class CaptureFlowTest {
     }
 
     private fun navigateAwayToNote() {
-        robot.runOnUiThread {
-            robot.activity.handleNoteIntent(
-                Intent(robot.activity, MainActivity::class.java)
+        app.runOnUiThread {
+            app.activity.handleNoteIntent(
+                Intent(app.activity, MainActivity::class.java)
                     .putExtra(MainActivity.EXTRA_NOTE_ID, "note-from-notification"),
             )
         }

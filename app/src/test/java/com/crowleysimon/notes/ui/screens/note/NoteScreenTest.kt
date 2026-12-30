@@ -2,6 +2,21 @@ package com.crowleysimon.notes.ui.screens.note
 
 import android.content.Context
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -11,8 +26,6 @@ import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.testing.FakeReminderScheduler
-import com.crowleysimon.notes.testing.robots.ComposeRobotHost
-import com.crowleysimon.notes.testing.robots.NoteScreenRobot
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.Navigator
 import com.crowleysimon.notes.ui.theme.NotesTheme
@@ -43,8 +56,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class NoteScreenTest {
     @get:Rule
-    val host = ComposeRobotHost()
-    private val robot = NoteScreenRobot(host)
+    val composeRule = createComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -58,7 +70,11 @@ class NoteScreenTest {
 
     private fun str(id: Int, vararg args: Any) = context.getString(id, *args)
 
-    private fun rowWithState(state: String, vararg texts: String) = robot.rowWithState(state, *texts)
+    private fun rowWithState(state: String, vararg texts: String) =
+        SemanticsMatcher("row $texts with state $state") { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.map { it.text } == texts.toList() &&
+                node.config.getOrNull(SemanticsProperties.StateDescription) == state
+        }
 
     // The screen formats reminder times in the device zone, so pin it rather than
     // letting the machine's zone decide what the expected string is.
@@ -98,7 +114,7 @@ class NoteScreenTest {
         onOpenEdit: () -> Unit = {},
     ) {
         viewModels += viewModel
-        robot.setContent {
+        composeRule.setContent {
             NotesTheme(darkTheme = true) {
                 NoteScreen(
                     noteId = noteId,
@@ -115,8 +131,8 @@ class NoteScreenTest {
     }
 
     private fun awaitText(text: String, substring: Boolean = false) {
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodesWithText(text, substring = substring)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(text, substring = substring)
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -127,10 +143,10 @@ class NoteScreenTest {
         setScreen(noteId)
 
         awaitText("Call Mum about the shed")
-        robot.onNodeWithText(str(R.string.common_find)).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.common_more)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.common_find)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.common_more)).assertIsDisplayed()
         // A text note is not a checklist, so there is nothing to tick.
-        robot.onNodeWithText("Toggle").assertDoesNotExist()
+        composeRule.onNodeWithText("Toggle").assertDoesNotExist()
     }
 
     /**
@@ -146,29 +162,30 @@ class NoteScreenTest {
         setScreen(noteId, onOpenEdit = { editRequests++ })
 
         awaitText("line 1", substring = true)
-        robot.waitForIdle()
-        val body = robot.onNode(robot.hasScrollAction())
+        composeRule.waitForIdle()
+        val body = composeRule.onNode(hasScrollAction())
         body.assertIsFocused()
 
-        fun scrollRange() = body.verticalScrollRange()
+        fun scrollRange() = body.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange]
         val initial = scrollRange().value()
         assertTrue(
             "the seeded note must be taller than the viewport",
             scrollRange().maxValue() > initial,
         )
 
-        robot.pressKey(Key.DirectionDown)
-        robot.waitForIdle()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
         val afterDown = scrollRange().value()
         assertTrue(
             "Down must scroll the focused body ($initial -> $afterDown)",
             afterDown > initial,
         )
 
-        robot.pressKey(Key.DirectionCenter)
-        robot.waitUntil(timeoutMillis = 5_000) { editRequests == 1 }
-        robot.pressKey(Key.Enter)
-        robot.waitUntil(timeoutMillis = 5_000) { editRequests == 2 }
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitUntil(timeoutMillis = 5_000) { editRequests == 1 }
+        composeRule.onRoot().performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitUntil(timeoutMillis = 5_000) { editRequests == 2 }
     }
 
     @Test
@@ -177,14 +194,14 @@ class NoteScreenTest {
         var editRequests = 0
         setScreen(noteId, onOpenEdit = { editRequests++ })
 
-        robot.waitUntil(timeoutMillis = 5_000) {
-            robot.onAllNodes(robot.hasScrollAction()).fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasScrollAction()).fetchSemanticsNodes().isNotEmpty()
         }
-        robot.waitForIdle()
-        robot.onNode(robot.hasScrollAction()).assertIsFocused()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollAction()).assertIsFocused()
 
-        robot.pressKey(Key.DirectionCenter)
-        robot.waitUntil(timeoutMillis = 5_000) { editRequests == 1 }
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitUntil(timeoutMillis = 5_000) { editRequests == 1 }
     }
 
     @Test
@@ -197,12 +214,12 @@ class NoteScreenTest {
         setScreen(listId)
 
         awaitText(str(R.string.note_item_unchecked, "Dishes"))
-        robot.onNodeWithText(str(R.string.note_item_checked, "Bins")).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.note_item_checked, "Bins")).assertIsDisplayed()
         // ScreenHeader prefixes its subtitle with two spaces, hence "  1/2". The
         // counts are literal so a wrong progress readout cannot pass.
-        robot.onNodeWithText("  ${str(R.string.list_progress, 1, 2)}").assertIsDisplayed()
+        composeRule.onNodeWithText("  ${str(R.string.list_progress, 1, 2)}").assertIsDisplayed()
         // A checklist offers to add an item, not to edit the whole note.
-        robot.onNodeWithText(str(R.string.note_hint_add_item)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.note_hint_add_item)).assertIsDisplayed()
     }
 
     @Test
@@ -212,14 +229,14 @@ class NoteScreenTest {
         setScreen(listId, onDictateItem = { addItemRequests++ })
 
         awaitText("No items yet", substring = true)
-        robot.onNodeWithText("No items yet — press Call to add").assertIsDisplayed()
+        composeRule.onNodeWithText("No items yet — press Call to add").assertIsDisplayed()
         // The header must still show the zero count rather than hiding the
         // progress slot and leaving the screen without a count.
-        robot.onNodeWithText("  ${str(R.string.list_progress, 0, 0)}").assertIsDisplayed()
+        composeRule.onNodeWithText("  ${str(R.string.list_progress, 0, 0)}").assertIsDisplayed()
         // Obvious OK Toggle is omitted on checklists.
-        robot.onNodeWithText("Toggle").assertDoesNotExist()
+        composeRule.onNodeWithText("Toggle").assertDoesNotExist()
 
-        robot.onNodeWithText(str(R.string.note_hint_add_item)).performClick()
+        composeRule.onNodeWithText(str(R.string.note_hint_add_item)).performClick()
         assertEquals("Call must start the add-item flow", 1, addItemRequests)
     }
 
@@ -229,7 +246,7 @@ class NoteScreenTest {
         setScreen(listId)
         awaitText(str(R.string.note_item_unchecked, "Bins"))
 
-        robot.onNodeWithText(str(R.string.note_item_unchecked, "Bins")).performClick()
+        composeRule.onNodeWithText(str(R.string.note_item_unchecked, "Bins")).performClick()
 
         awaitText(str(R.string.note_item_checked, "Bins"))
         assertEquals(
@@ -246,8 +263,8 @@ class NoteScreenTest {
         setScreen(listId)
         awaitText(str(R.string.note_item_unchecked, "Bins"))
 
-        robot.pressKey(Key.DirectionDown)
-        robot.pressKey(Key.DirectionCenter)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
 
         awaitText(str(R.string.note_item_checked, "Dishes"))
         assertEquals(
@@ -267,7 +284,7 @@ class NoteScreenTest {
 
         val line = str(R.string.note_reminder_line, "Fri 11 Sep 2026, 09:59")
         awaitText(line)
-        robot.onNodeWithText(line).assertIsDisplayed()
+        composeRule.onNodeWithText(line).assertIsDisplayed()
     }
 
     @Test
@@ -281,11 +298,11 @@ class NoteScreenTest {
         awaitText(line)
         // The line itself, not just the bell, carries the state, and the word
         // makes the overdue cue independent of colour.
-        robot.onNode(rowWithState(overdue, line, overdue)).assertIsDisplayed()
+        composeRule.onNode(rowWithState(overdue, line, overdue)).assertIsDisplayed()
         assertEquals(
             "the bell must be an icon, not an emoji glyph in the reminder line",
             0,
-            robot.onAllNodesWithText("🔔", substring = true).fetchSemanticsNodes().size,
+            composeRule.onAllNodesWithText("🔔", substring = true).fetchSemanticsNodes().size,
         )
     }
 
@@ -298,7 +315,7 @@ class NoteScreenTest {
         val line = str(R.string.note_reminder_line, "Fri 11 Sep 2026, 10:01")
         val upcoming = str(R.string.note_reminder_upcoming)
         awaitText(line)
-        robot.onNode(rowWithState(upcoming, line)).assertIsDisplayed()
+        composeRule.onNode(rowWithState(upcoming, line)).assertIsDisplayed()
     }
 
     @Test
@@ -310,7 +327,7 @@ class NoteScreenTest {
         assertEquals(
             "a note with no reminder should show no bell line",
             0,
-            robot.onAllNodesWithText(str(R.string.note_reminder_line, "%s"), substring = true)
+            composeRule.onAllNodesWithText(str(R.string.note_reminder_line, "%s"), substring = true)
                 .fetchSemanticsNodes().size,
         )
     }
@@ -327,15 +344,15 @@ class NoteScreenTest {
         val overdue = str(R.string.note_reminder_overdue)
         // The state is merged into the reminded item's own row, not the other one.
         awaitText(str(R.string.note_item_unchecked, "Bins"))
-        robot.onNode(
+        composeRule.onNode(
             rowWithState(overdue, str(R.string.note_item_unchecked, "Bins"), overdue),
         ).assertIsDisplayed()
-        robot.onNodeWithText(str(R.string.note_item_unchecked, "Dishes")).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.note_item_unchecked, "Dishes")).assertIsDisplayed()
         assertEquals(
             "only the reminded item should carry the reminder state",
             1,
-            robot.onAllNodes(
-                robot.hasStateDescription(overdue),
+            composeRule.onAllNodes(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, overdue),
             ).fetchSemanticsNodes().size,
         )
     }
@@ -354,22 +371,22 @@ class NoteScreenTest {
         val upcoming = str(R.string.note_reminder_upcoming)
         awaitText(str(R.string.note_item_unchecked, "Bins"))
         awaitText(str(R.string.note_item_unchecked, "Dishes"))
-        robot.onNode(
+        composeRule.onNode(
             rowWithState(overdue, str(R.string.note_item_unchecked, "Bins"), overdue),
         ).assertIsDisplayed()
-        robot.onNode(
+        composeRule.onNode(
             rowWithState(upcoming, str(R.string.note_item_unchecked, "Dishes")),
         ).assertIsDisplayed()
         assertEquals(
             "each reminded item should draw its own bell icon",
             2,
-            robot.onAllNodesWithContentDescription("Reminder")
+            composeRule.onAllNodesWithContentDescription("Reminder")
                 .fetchSemanticsNodes().size,
         )
         assertEquals(
             "the bell must be an icon, not an emoji glyph in the item text",
             0,
-            robot.onAllNodesWithText("🔔", substring = true).fetchSemanticsNodes().size,
+            composeRule.onAllNodesWithText("🔔", substring = true).fetchSemanticsNodes().size,
         )
     }
 
@@ -377,7 +394,7 @@ class NoteScreenTest {
     fun `a note that no longer exists says so and hides the empty hint bar`() {
         setScreen("no-such-note")
 
-        robot.onNodeWithText(str(R.string.note_not_found)).assertIsDisplayed()
-        robot.onNodeWithTag("hint-bar").assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.note_not_found)).assertIsDisplayed()
+        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
     }
 }
