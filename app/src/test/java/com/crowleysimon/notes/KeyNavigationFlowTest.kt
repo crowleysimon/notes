@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -220,19 +223,27 @@ class KeyNavigationFlowTest {
         val noteId = runBlocking { seedSoleChecklist("Chores", listOf("Bins")) }
         composeRule.onNodeWithText("Chores").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("[ ] Bins", substring = true).assertIsDisplayed()
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off),
+        ).assertIsDisplayed()
 
         centre()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+        ).assertIsDisplayed()
 
         // The regression guard: this is the event a real hold delivers. Unguarded
         // it would toggle a fourth time and land the row back on unticked.
         centre(repeatCount = 3)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("[ ] Bins", substring = true).assertDoesNotExist()
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off),
+        ).assertDoesNotExist()
         assertTrue(
             "the tick must be in the real database, not just on screen",
             runBlocking { repository.getNote(noteId) }!!.activeItems.single().checked,
@@ -251,7 +262,9 @@ class KeyNavigationFlowTest {
         // this assertion cannot be satisfied by accident if the guard regresses.
         held(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 5)
 
-        composeRule.onNodeWithText("[x] Bins", substring = true).assertIsDisplayed()
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+        ).assertIsDisplayed()
         assertTrue(
             "six KeyDowns for one hold must tick exactly once",
             runBlocking { repository.getNote(noteId) }!!.activeItems.single().checked,

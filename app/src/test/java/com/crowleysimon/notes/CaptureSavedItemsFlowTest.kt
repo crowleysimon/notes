@@ -326,7 +326,7 @@ class CaptureSavedItemsFlowTest {
 
         composeRule.onNodeWithText("Chores").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("[ ] Wash the car", substring = true).assertExists()
+        composeRule.onNodeWithText("Wash the car", substring = true).assertExists()
     }
 
     @Test

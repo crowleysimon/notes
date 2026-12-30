@@ -99,7 +99,7 @@ class ChecklistTypedItemFlowTest {
 
         composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Chores") }
         composeRule.onNodeWithText("Chores").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("[ ] Bins") }
+        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Bins") }
 
         // Denied before Call is chosen, so the capture screen requests the
         // microphone and then falls back to the typed path.
@@ -151,12 +151,11 @@ class ChecklistTypedItemFlowTest {
         assertEquals("typing must not add a standalone note", listCountBefore, list.size)
         assertEquals(checklistId, list.single().id)
         assertEquals(4, list.single().itemCount)
-        // ScreenHeader prefixes its subtitle with two spaces. Target that
-        // exact text so the off-screen list row's "0/4" cannot match instead.
+        // v2 ScreenHeader right-aligns its subtitle without leading spaces.
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onNodeWithText("  0/4").isDisplayed()
+            composeRule.onNodeWithText("0/4").isDisplayed()
         }
-        composeRule.onNodeWithText("  0/4").assertIsDisplayed()
+        composeRule.onNodeWithText("0/4").assertIsDisplayed()
     }
 
     private companion object {

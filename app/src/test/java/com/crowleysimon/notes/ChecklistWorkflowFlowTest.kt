@@ -174,7 +174,7 @@ class ChecklistWorkflowFlowTest {
 
         awaitText("Errands")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("[ ] Milk")
+        awaitText("Milk")
 
         // Checklist with focused item: 1=Remind, 2=Edit item, 3=Delete item,
         // 4=Pin to top, 5=Edit title, 6=Delete note.
@@ -188,7 +188,7 @@ class ChecklistWorkflowFlowTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
 
-        awaitText("[ ] Milk")
+        awaitText("Milk")
         awaitText("Weekly shop")
 
         val stored = runBlocking { repository.getNote(checklistId) }!!
@@ -224,8 +224,8 @@ class ChecklistWorkflowFlowTest {
 
         awaitText("Tasks")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("[ ] First task")
-        awaitText("[ ] Second task")
+        awaitText("First task")
+        awaitText("Second task")
 
         // Focus Second task, open More, choose Delete item (digit 3).
         press(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -246,7 +246,7 @@ class ChecklistWorkflowFlowTest {
         composeRule.onNodeWithText("Delete").performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            !onScreen("[ ] Second task") && onScreen("  0/1")
+            !onScreen("Second task") && onScreen("0/1")
         }
         val remaining = runBlocking { repository.getNote(checklistId)!!.activeItems }
         assertEquals(listOf("First task"), remaining.map { it.text })
@@ -265,18 +265,18 @@ class ChecklistWorkflowFlowTest {
 
         awaitText("Groceries")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("[ ] Apples")
+        awaitText("Apples")
 
         // Move focus to Bananas (index 1), visit More, then Back out.
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_STAR)
         awaitText("Edit item")
         pressBack()
-        awaitText("[ ] Bananas")
+        awaitText("Bananas")
 
         // OK must toggle the remembered Bananas row, not reset to Apples.
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("[x] Bananas")
+        awaitText("Bananas")
 
         val items = runBlocking { repository.getNote(checklistId)!!.activeItems }
         assertFalse("Apples must stay unchecked", items[0].checked)

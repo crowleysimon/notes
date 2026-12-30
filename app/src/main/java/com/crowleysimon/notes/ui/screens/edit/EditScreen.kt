@@ -39,8 +39,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.crowleysimon.notes.R
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
 import com.crowleysimon.family.ui.components.ScreenHeader
 import com.crowleysimon.family.ui.input.isInitialPress
 import com.crowleysimon.family.ui.input.literalDigit
@@ -325,26 +325,18 @@ fun EditScreen(
                     .testTag("edit-save-error"),
             )
         }
-        HintBar(
-            hints = if (fieldFocused) {
-                // While the caret is in the field the IME keeps OK for the
-                // line break and swallows Back as backspace, so the bar
-                // promises the one key that reaches Save and shows Back for
-                // what it really does here: its tap erases, because the key
-                // itself never arrives (family §1 — no dead hints). Back only
-                // belongs there while there is text for it to erase.
-                listOfNotNull(
-                    Hint("Down", stringResource(R.string.edit_save_and_close), save),
-                    if (value.text.isNotEmpty()) {
-                        Hint("Back", stringResource(R.string.hint_erase), eraseLast)
-                    } else {
-                        null
-                    },
-                )
-            } else {
-                emptyList()
-            },
-        )
+        if (fieldFocused) {
+            SoftkeyBar(
+                left = Softkey("Down", stringResource(R.string.edit_save_and_close), save),
+                right = if (value.text.isNotEmpty()) {
+                    Softkey("Back", stringResource(R.string.hint_erase), eraseLast)
+                } else {
+                    null
+                },
+            )
+        } else {
+            SoftkeyBar()
+        }
     }
 
     LaunchedEffect(noteId) {

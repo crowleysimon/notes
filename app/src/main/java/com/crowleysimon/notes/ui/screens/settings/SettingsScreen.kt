@@ -42,8 +42,8 @@ import com.crowleysimon.notes.settings.HintBarStyle
 import com.crowleysimon.notes.settings.ThemeMode
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
 import com.crowleysimon.family.ui.components.ScreenHeader
 import com.crowleysimon.family.ui.icons.FamilyIcons
 import com.crowleysimon.notes.ui.nav.Screen
@@ -277,12 +277,10 @@ fun SettingsScreen(
                 )
             }
         }
-        HintBar(
-            hints = listOfNotNull(
-                items.getOrNull(selected)?.adjust?.let { adjust ->
-                    Hint("◀▶", stringResource(R.string.hint_adjust), onClick = { adjust(1) })
-                },
-            ),
+        SoftkeyBar(
+            center = items.getOrNull(selected)?.adjust?.let { adjust ->
+                Softkey("◀▶", stringResource(R.string.hint_adjust), onClick = { adjust(1) })
+            },
         )
     }
 }

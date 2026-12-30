@@ -1,60 +1,59 @@
 package com.crowleysimon.notes.ui.screens.note
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.crowleysimon.notes.R
-import com.crowleysimon.notes.data.NoteKind
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.EmptyState
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
-import com.crowleysimon.notes.ui.components.ReminderIndicator
+import com.crowleysimon.family.ui.components.ReadingScaffold
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
+import com.crowleysimon.family.ui.icons.FamilyIcons
 import com.crowleysimon.family.ui.input.isInitialPress
+import com.crowleysimon.family.ui.theme.FamilyTheme
+import com.crowleysimon.notes.R
+import com.crowleysimon.notes.data.NoteKind
+import com.crowleysimon.notes.ui.components.ReminderIndicator
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.HardwareKey
 import com.crowleysimon.notes.ui.nav.Screen
@@ -116,9 +115,10 @@ fun NoteScreen(
             ScreenHeader(title = stringResource(R.string.title_note))
             EmptyState(
                 title = stringResource(R.string.note_not_found),
+                icon = FamilyIcons.FileText,
                 modifier = Modifier.weight(1f),
             )
-            HintBar(hints = emptyList())
+            SoftkeyBar()
         }
         return
     }
@@ -179,10 +179,12 @@ fun NoteScreen(
             }
         }
 
+        val colors = FamilyTheme.colors
         if (kind == NoteKind.CHECKLIST) {
             if (items.isEmpty()) {
                 EmptyState(
                     title = stringResource(R.string.note_items_empty),
+                    icon = FamilyIcons.Check,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -195,19 +197,43 @@ fun NoteScreen(
                     modifier = Modifier.weight(1f),
                 ) { item, focused ->
                     FocusableRow(focused = focused, onClick = { viewModel.toggleItem(item.id) }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            val checkShape = RoundedCornerShape(4.dp)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .background(
+                                        color = if (item.checked) colors.accent else colors.surfaceElevated,
+                                        shape = checkShape,
+                                    )
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = if (item.checked) colors.accent else colors.textSecondary,
+                                        shape = checkShape,
+                                    )
+                                    .semantics {
+                                        toggleableState = ToggleableState(item.checked)
+                                    },
+                            ) {
+                                if (item.checked) {
+                                    Icon(
+                                        imageVector = FamilyIcons.Check,
+                                        contentDescription = null,
+                                        tint = colors.onAccent,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                            }
                             Text(
-                                text = if (item.checked) {
-                                    stringResource(R.string.note_item_checked, item.text)
-                                } else {
-                                    stringResource(R.string.note_item_unchecked, item.text)
-                                },
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (item.checked) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                text = item.text,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    textDecoration = if (item.checked) TextDecoration.LineThrough else null,
+                                ),
+                                color = if (item.checked) colors.textSecondary else colors.textPrimary,
                                 modifier = Modifier.weight(1f),
                             )
                             item.reminderAt?.let { at ->
@@ -220,55 +246,23 @@ fun NoteScreen(
         } else {
             val scrollState = rememberScrollState()
             val focusRequester = remember { FocusRequester() }
-            var bodyFocused by remember { mutableStateOf(false) }
-            val motion = MaterialTheme.motionScheme
-            val borderColor by animateColorAsState(
-                targetValue = if (bodyFocused) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = motion.fastEffectsSpec(),
-                label = "noteBodyBorder",
-            )
-            val containerColor by animateColorAsState(
-                targetValue = if (bodyFocused) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-                animationSpec = motion.fastEffectsSpec(),
-                label = "noteBodyContainer",
-            )
-            val corner by animateDpAsState(
-                targetValue = if (bodyFocused) 20.dp else 14.dp,
-                animationSpec = motion.fastSpatialSpec(),
-                label = "noteBodyCorner",
-            )
-            val shape = RoundedCornerShape(corner)
-            val scrollStep = with(LocalDensity.current) { 80.dp.toPx() }
-            LaunchedEffect(Unit) { focusRequester.requestFocus() }
-            Column(
+            // Avoid repeating the title line already displayed in ScreenHeader.
+            val lines = current.note.body.lines()
+            val titleIdx = lines.indexOfFirst { it.trim().isNotEmpty() }
+            val bodyText = if (titleIdx >= 0 && firstLine == title) {
+                lines.drop(titleIdx + 1).dropWhile { it.isBlank() }.joinToString("\n")
+            } else {
+                current.note.body
+            }
+            ReadingScaffold(
+                scrollState = scrollState,
+                focusRequester = focusRequester,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { bodyFocused = it.isFocused }
-                    .focusable()
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (event.key) {
-                            Key.DirectionUp -> {
-                                scrollState.dispatchRawDelta(-scrollStep)
-                                true
-                            }
-
-                            Key.DirectionDown -> {
-                                scrollState.dispatchRawDelta(scrollStep)
-                                true
-                            }
-
                             Key.DirectionCenter, Key.Enter -> {
                                 if (isInitialPress(event.nativeKeyEvent.repeatCount)) {
                                     onOpenEdit()
@@ -278,47 +272,36 @@ fun NoteScreen(
 
                             else -> false
                         }
-                    }
-                    .background(containerColor, shape)
-                    .border(2.dp, borderColor, shape)
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    },
             ) {
-                Text(
-                    text = current.note.body,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                if (bodyText.isNotEmpty()) {
+                    Text(
+                        text = bodyText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.textPrimary,
+                    )
+                }
             }
         }
 
-        HintBar(
-            hints = buildList {
-                if (kind != NoteKind.CHECKLIST) {
-                    add(Hint("OK", stringResource(R.string.common_edit), onOpenEdit))
-                }
-                add(
-                    Hint(
-                        key = "Call",
-                        label = if (kind == NoteKind.CHECKLIST) {
-                            stringResource(R.string.note_hint_add_item)
-                        } else {
-                            stringResource(R.string.common_edit)
-                        },
-                        onClick = {
-                            if (kind == NoteKind.CHECKLIST) onDictateItem() else onOpenEdit()
-                        },
-                    ),
-                )
-                add(Hint("#", stringResource(R.string.common_find), onFind))
-                add(
-                    Hint(
-                        "*",
-                        stringResource(R.string.common_more),
-                        { onMore(items.getOrNull(selectedIndex)?.id) },
-                    ),
-                )
-            },
+        SoftkeyBar(
+            left = Softkey(
+                key = "Call",
+                label = if (kind == NoteKind.CHECKLIST) {
+                    stringResource(R.string.note_hint_add_item)
+                } else {
+                    stringResource(R.string.common_edit)
+                },
+                onClick = {
+                    if (kind == NoteKind.CHECKLIST) onDictateItem() else onOpenEdit()
+                },
+            ),
+            center = Softkey(
+                "*",
+                stringResource(R.string.common_more),
+                { onMore(items.getOrNull(selectedIndex)?.id) },
+            ),
+            right = Softkey("#", stringResource(R.string.common_find), onFind),
         )
     }
 }

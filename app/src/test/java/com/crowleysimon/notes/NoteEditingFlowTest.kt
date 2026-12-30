@@ -4,9 +4,13 @@ import android.Manifest
 import android.app.Application
 import android.view.KeyEvent
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ComposeUiTestConfig
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -338,12 +342,16 @@ class NoteEditingFlowTest {
 
         composeRule.onNodeWithText("Chores").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("[ ] Bins", substring = true).assertExists()
+        composeRule.onNode(
+            hasText("Bins") and SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off),
+        ).assertExists()
 
         centre()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("[x] Bins", substring = true).assertExists()
+        composeRule.onNode(
+            hasText("Bins") and SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+        ).assertExists()
         val item = runBlocking { repository.getNote(id) }!!.activeItems.single { it.text == "Bins" }
         assertTrue("the tick must be persisted, not just rendered", item.checked)
         assertEquals("one of two items is done", 1, notes().single().checkedCount)
@@ -358,7 +366,9 @@ class NoteEditingFlowTest {
         composeRule.waitForIdle()
         centre()
         composeRule.waitForIdle()
-        assertTrue(onScreen("[x] Bins"))
+        composeRule.onNode(
+            hasText("Bins") and SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+        ).assertExists()
 
         press(KeyEvent.KEYCODE_BACK)
         composeRule.onNodeWithText("Chores").assertExists()
@@ -370,7 +380,9 @@ class NoteEditingFlowTest {
         composeRule.onNodeWithText("Chores").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("[x] Bins", substring = true).assertExists()
+        composeRule.onNode(
+            hasText("Bins") and SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+        ).assertExists()
         assertTrue(
             "and it is still checked in the database",
             runBlocking { repository.getNote(id) }!!.activeItems.single { it.text == "Bins" }.checked,

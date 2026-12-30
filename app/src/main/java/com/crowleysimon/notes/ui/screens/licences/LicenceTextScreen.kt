@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.crowleysimon.notes.R
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.HintBar
+import com.crowleysimon.family.ui.components.SoftkeyBar
 import com.crowleysimon.family.ui.components.ScreenHeader
 import com.crowleysimon.notes.ui.nav.Screen
 import com.crowleysimon.notes.ui.nav.saveKey
@@ -89,6 +89,6 @@ fun LicenceTextScreen(
                 }
             }
         }
-        HintBar(hints = emptyList())
+        SoftkeyBar()
     }
 }

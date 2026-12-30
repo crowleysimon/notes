@@ -46,8 +46,8 @@ import com.crowleysimon.notes.R
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.EmptyState
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
 import com.crowleysimon.family.ui.components.ScreenHeader
 import com.crowleysimon.family.ui.input.isInitialPress
 import com.crowleysimon.family.ui.input.literalDigit
@@ -215,13 +215,11 @@ fun FindScreen(
                 }
             }
         }
-        HintBar(
-            hints = if (fieldFocused) {
-                // Back belongs to the IME here (it erases), so promise only
-                // the way out of the field.
-                listOf(Hint("▼", stringResource(R.string.find_results), onClick = { resultsFocus.requestFocus() }))
+        SoftkeyBar(
+            right = if (fieldFocused) {
+                Softkey("▼", stringResource(R.string.find_results), onClick = { resultsFocus.requestFocus() })
             } else {
-                emptyList()
+                null
             },
         )
     }
