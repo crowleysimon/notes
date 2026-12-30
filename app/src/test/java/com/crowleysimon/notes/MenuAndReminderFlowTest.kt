@@ -10,19 +10,8 @@ import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
 import android.view.KeyEvent
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
@@ -31,8 +20,8 @@ import com.crowleysimon.notes.reminders.ReminderReceiver
 import com.crowleysimon.notes.reminders.ReminderScheduler
 import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.nextStartedIntent
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -41,12 +30,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -90,7 +79,7 @@ class MenuAndReminderFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -129,15 +118,8 @@ class MenuAndReminderFlowTest {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
     }
 
-    private fun press(keyCode: Int, repeatCount: Int = 0) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode, repeatCount) }
-        composeRule.waitForIdle()
-    }
-
-    private fun centre(repeatCount: Int = 0) = press(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount)
-
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun notes() = runBlocking { repository.observeNotes().first() }
 
@@ -160,7 +142,7 @@ class MenuAndReminderFlowTest {
     private fun returnToList() {
         var hops = 0
         while (!onScreen("Notes") && hops < 6) {
-            press(KeyEvent.KEYCODE_BACK)
+            app.back()
             hops++
         }
         assertTrue("we must be back on the list", onScreen("Notes"))
@@ -171,18 +153,16 @@ class MenuAndReminderFlowTest {
         // reminder is set the note screen shows the time in a "[...]" line as
         // well, so the click has to start from the list to be unambiguous.
         returnToList()
-        composeRule.onNodeWithText(title).assertExists()
-        composeRule.onNodeWithText(title).performClick()
-        composeRule.waitForIdle()
+        app.list.openNote(title)
         assertTrue("the note must be open", onScreen(title))
     }
 
     /** From the list: open the note, Star into the note menu, OK on Remind. */
     private fun openRemindScreen() {
         openNote()
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.openMore()
         assertTrue("the note menu must offer a reminder", onScreen("Remind me"))
-        centre()
+        app.more.openRemind()
         assertTrue("we must be on the Remind screen", onScreen("In 1 hour"))
     }
 
@@ -193,7 +173,7 @@ class MenuAndReminderFlowTest {
         openRemindScreen()
 
         val before = System.currentTimeMillis()
-        centre() // row 0 is "In 1 hour"
+        app.remind.selectInOneHour() // row 0 is "In 1 hour"
 
         // The scheduler in this graph is the production AlarmReminderScheduler,
         // so the alarm has to be visible to the platform's own shadow.
@@ -221,7 +201,7 @@ class MenuAndReminderFlowTest {
     @Test
     fun `a reminder set through the UI survives reopening the screen`() {
         openRemindScreen()
-        centre()
+        app.remind.selectInOneHour()
         val stored = runBlocking { repository.getNote(notes().single().id) }!!.note.reminderAt
         assertNotNull(stored)
 
@@ -231,7 +211,7 @@ class MenuAndReminderFlowTest {
         returnToList()
         openRemindScreen()
 
-        composeRule.onNodeWithText("Current: ", substring = true).assertExists()
+        app.composeRule.onNodeWithText("Current: ", substring = true).assertExists()
         assertTrue(
             "and the stored time must still be there",
             onScreen("Current: ") && onScreen(formatTimeInDefaultZone(stored!!)),
@@ -241,7 +221,7 @@ class MenuAndReminderFlowTest {
     @Test
     fun `clearing a reminder disarms the alarm and clears the stored time`() {
         openRemindScreen()
-        centre() // "In 1 hour", which also closes the screen
+        app.remind.selectInOneHour() // "In 1 hour", which also closes the screen
         assertEquals("the preset armed an alarm", 1, scheduledAlarms().size)
 
         // A preset closes the screen, so come back to clear what it set.
@@ -250,11 +230,7 @@ class MenuAndReminderFlowTest {
             "the current reminder must show on the way back in",
             onScreen("Current: "),
         )
-        // "Clear reminder" is the last of the five rows: In 1 hour, Tonight,
-        // Tomorrow, Pick date & time, Clear reminder.
-        repeat(4) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        composeRule.onNodeWithText("Clear reminder").assertExists()
-        centre()
+        app.remind.clearReminder()
 
         assertEquals("clearing must take the alarm away", 0, scheduledAlarms().size)
         assertNull(
@@ -272,8 +248,7 @@ class MenuAndReminderFlowTest {
     @Test
     fun `the custom picker stores and schedules the chosen instant`() {
         openRemindScreen()
-        repeat(3) { press(KeyEvent.KEYCODE_DPAD_DOWN) } // row 3 is "Pick date & time…"
-        centre()
+        app.remind.chooseCustomPicker()
 
         val dateDialog = ShadowDialog.getLatestDialog()
         assertTrue("a date picker must open", dateDialog is DatePickerDialog)
@@ -291,7 +266,7 @@ class MenuAndReminderFlowTest {
             .atZone(java.time.ZoneId.systemDefault())
             .toInstant()
             .toEpochMilli()
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduledAlarms().size == 1 }
+        app.await(timeoutMillis = 5_000) { scheduledAlarms().size == 1 }
         assertEquals(
             "the chosen instant must be armed",
             expected,
@@ -316,14 +291,14 @@ class MenuAndReminderFlowTest {
         runBlocking { repository.appendItems(noteId, listOf("Bins")) }
         openNote()
         // The focused row is the first item, so Star opens the item-scoped menu.
-        press(KeyEvent.KEYCODE_STAR)
-        composeRule.onNodeWithText("Edit item", substring = true).assertExists()
+        app.note.openMore()
+        app.composeRule.onNodeWithText("Edit item", substring = true).assertExists()
 
-        centre() // row 0 is Remind
+        app.more.openRemind() // row 0 is Remind
         assertTrue("Remind must open", onScreen("In 1 hour"))
-        centre() // "In 1 hour", which also closes the screen
+        app.remind.selectInOneHour() // "In 1 hour", which also closes the screen
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduledAlarms().size == 1 }
+        app.await(timeoutMillis = 5_000) { scheduledAlarms().size == 1 }
         val itemId = runBlocking { repository.getNote(noteId) }!!.activeItems.single().id
         assertNull(
             "the note must not get the reminder",
@@ -351,7 +326,7 @@ class MenuAndReminderFlowTest {
 
         openRemindScreen()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("— overdue") }
+        app.remind.awaitOverdue()
         assertTrue("the current line must be showing", onScreen("Current: "))
         assertTrue(
             "and it must name the stored time",
@@ -365,22 +340,17 @@ class MenuAndReminderFlowTest {
         returnToList()
         openRemindScreen()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen(formatTimeInDefaultZone(futureAt)) }
-        assertFalse(
-            "a future reminder must not be labelled overdue",
-            onScreen("— overdue"),
-        )
+        app.await(timeoutMillis = 5_000) { onScreen(formatTimeInDefaultZone(futureAt)) }
+        app.remind.assertNotOverdue()
     }
 
     @Test
     fun `the note list marks a note that has a reminder as upcoming`() {
         val id = notes().single().id
         runBlocking { repository.setNoteReminder(id, System.currentTimeMillis() + 3_600_000) }
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        app.list.assertShown()
 
-        composeRule.onNode(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Upcoming"),
-        ).assertIsDisplayed()
+        app.list.assertHasUpcomingReminder()
     }
 
     // -------------------------------------------------------- reminder permissions
@@ -395,18 +365,18 @@ class MenuAndReminderFlowTest {
         shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         openRemindScreen()
-        val warning = composeRule.activity.getString(R.string.remind_notifications_off)
+        val warning = app.activity.getString(R.string.remind_notifications_off)
         assertTrue(
             "with notifications denied the warning must be visible",
             onScreen(warning),
         )
 
-        composeRule.onNodeWithText(warning, substring = true).performClick()
+        app.remind.tapWarning(warning)
 
         val intent = awaitStarted(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         assertEquals(
             "it must be this app's own notification settings",
-            composeRule.activity.packageName,
+            app.activity.packageName,
             intent.getStringExtra(Settings.EXTRA_APP_PACKAGE),
         )
     }
@@ -421,7 +391,7 @@ class MenuAndReminderFlowTest {
     fun `the exact-alarm hint appears only while exact alarms are denied`() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         openRemindScreen()
-        val hint = composeRule.activity.getString(R.string.remind_exact_alarm_hint)
+        val hint = app.activity.getString(R.string.remind_exact_alarm_hint)
         assertFalse(
             "no hint may show while exact alarms are allowed",
             onScreen(hint),
@@ -430,8 +400,7 @@ class MenuAndReminderFlowTest {
         returnToList()
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         openRemindScreen()
-        composeRule.onNodeWithText(hint, substring = true)
-            .assertExists()
+        app.composeRule.onNodeWithText(hint, substring = true).assertExists()
     }
 
     /**
@@ -444,23 +413,23 @@ class MenuAndReminderFlowTest {
     fun returning_from_the_exact_alarm_request_without_granting_keeps_the_warning() {
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         openRemindScreen()
-        val warning = composeRule.activity.getString(R.string.remind_exact_alarm_hint)
-        composeRule.onNodeWithText(warning, substring = true).assertExists()
+        val warning = app.activity.getString(R.string.remind_exact_alarm_hint)
+        app.composeRule.onNodeWithText(warning, substring = true).assertExists()
 
-        composeRule.onNodeWithText(warning, substring = true).performClick()
+        app.remind.tapWarning(warning)
 
         val firstRequest = awaitStarted(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
         assertEquals(
             "the system request must address this package",
-            "package:${composeRule.activity.packageName}",
+            "package:${app.activity.packageName}",
             firstRequest.dataString,
         )
 
         // Coming back from the system screen without moving the toggle.
-        composeRule.activityRule.scenario.moveToState(
+        app.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.CREATED,
         )
-        composeRule.activityRule.scenario.moveToState(
+        app.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.RESUMED,
         )
 
@@ -470,12 +439,12 @@ class MenuAndReminderFlowTest {
             withTimeoutOrNull(5_000) { settings.exactAlarmHintShown.first { it } } ?: false
         }
         assertFalse("denied access must not be recorded as a dismissal", markedWhileDenied)
-        composeRule.onNodeWithText(warning, substring = true).assertExists()
+        app.composeRule.onNodeWithText(warning, substring = true).assertExists()
 
         // The warning starts focused and keeps its OK action, so the user can open
         // the request again without navigating.
         drainStartedIntents()
-        centre()
+        app.press(KeyEvent.KEYCODE_DPAD_CENTER)
         val secondRequest = awaitStarted(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
         assertEquals(
             "OK must still launch the exact-alarm request",
@@ -499,19 +468,19 @@ class MenuAndReminderFlowTest {
         // Persisting the asked flag while the permission is granted makes the
         // order deterministic.
         runBlocking { settings.setNotificationPermissionRequested(true) }
-        composeRule.waitForIdle()
+        app.waitForIdle()
         shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         openRemindScreen()
         assertTrue(
             "precondition: the screen must see notifications as off",
-            onScreen(composeRule.activity.getString(R.string.remind_notifications_off)),
+            onScreen(app.activity.getString(R.string.remind_notifications_off)),
         )
         drainStartedIntents()
 
         // The notifications warning starts focused; Down reaches the first preset.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre() // "In 1 hour"
+        app.remind.focusFirstPresetAfterWarning()
+        app.remind.selectInOneHour() // "In 1 hour"
 
         val intent = awaitStarted(REQUEST_PERMISSIONS)
         assertTrue(
@@ -525,12 +494,12 @@ class MenuAndReminderFlowTest {
 
     @Test
     fun `More from the list creates a checklist that is in the database`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
-        press(KeyEvent.KEYCODE_STAR)
-        composeRule.onNodeWithText("New checklist", substring = true).assertExists()
+        app.list.assertShown()
+        app.list.openMore()
+        app.composeRule.onNodeWithText("New checklist", substring = true).assertExists()
 
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre() // row 1 is "New checklist"
+        app.more.moveDown()
+        app.more.confirmFocused() // row 1 is "New checklist"
 
         assertTrue("it opens the new checklist", onScreen("Checklist"))
         assertEquals("and it is stored", 2, notes().size)
@@ -540,28 +509,19 @@ class MenuAndReminderFlowTest {
     @Test
     fun `pinning from the note menu persists and the list marks the note`() {
         openNote()
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.openMore()
         // With no focused item the menu is Remind / Pin / Turn into checklist /
         // Edit note / Delete note, so row 1 is Pin.
-        composeRule.onNodeWithText("Pin to top", substring = true).assertExists()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
+        app.composeRule.onNodeWithText("Pin to top", substring = true).assertExists()
+        app.more.moveDown()
+        app.more.confirmFocused()
 
         val id = notes().single().id
         assertTrue("the pin must be stored", runBlocking { repository.getNote(id) }!!.note.pinned)
 
         // Pinning closes back to the note, so go to the list to see the mark.
         returnToList()
-        assertTrue(
-            "the list must mark the pinned note",
-            composeRule.onAllNodesWithTag("pin-badge", useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty(),
-        )
-        assertTrue(
-            "the pin badge must expose its content description",
-            composeRule.onAllNodesWithContentDescription("Pinned")
-                .fetchSemanticsNodes().isNotEmpty(),
-        )
+        app.list.assertPinnedBadgeShown()
     }
 
     /**
@@ -572,14 +532,13 @@ class MenuAndReminderFlowTest {
     @Test
     fun `pinning an older note moves it above a newer one`() {
         runBlocking { repository.createTextNote("Newer note") }
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Newer note") }
+        app.list.awaitNote("Newer note")
 
         // Row 0 is Newer note, so the older Call Mum is row 1.
-        composeRule.onNodeWithText("Call Mum").performClick()
-        composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_STAR)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre() // row 1 of the note menu is Pin
+        app.list.openNote("Call Mum")
+        app.note.openMore()
+        app.more.moveDown()
+        app.more.confirmFocused() // row 1 of the note menu is Pin
 
         // Pinning bumps the pinned note's updatedAt too, which would hide a
         // regression on its own. Touch the newer note afterwards, so only
@@ -587,20 +546,11 @@ class MenuAndReminderFlowTest {
         returnToList()
         val newerId = notes().first { it.title == "Newer note" }.id
         runBlocking { repository.updateBody(newerId, "Newer note\njust edited") }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        app.await(timeoutMillis = 5_000) {
             onScreen("just edited")
         }
 
-        assertTrue(
-            "the pinned note must carry the mark",
-            composeRule.onAllNodesWithTag("pin-badge", useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty(),
-        )
-        assertTrue(
-            "the pin badge must expose its content description",
-            composeRule.onAllNodesWithContentDescription("Pinned")
-                .fetchSemanticsNodes().isNotEmpty(),
-        )
+        app.list.assertPinnedBadgeShown()
         assertEquals(
             "the pinned note must sort first in the repository",
             "Call Mum",
@@ -608,7 +558,7 @@ class MenuAndReminderFlowTest {
         )
         // And the list's row 0 is the pinned note: OK opens it, so the note
         // screen's hints replace the list's.
-        centre()
+        app.list.openFocused()
         assertTrue("OK on row 0 must open the pinned note", onScreen("Edit"))
         assertFalse("and leave the list", onScreen("New"))
     }
@@ -620,11 +570,10 @@ class MenuAndReminderFlowTest {
             .note.kind.name == "TEXT")
 
         openNote()
-        press(KeyEvent.KEYCODE_STAR)
-        composeRule.onNodeWithText("Turn into checklist", substring = true).assertExists()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
+        app.note.openMore()
+        app.composeRule.onNodeWithText("Turn into checklist", substring = true).assertExists()
+        app.more.moveDown(2)
+        app.more.confirmFocused()
 
         val stored = runBlocking { repository.getNote(id) }!!
         assertEquals("the kind must now be CHECKLIST", "CHECKLIST", stored.note.kind.name)
@@ -658,21 +607,21 @@ class MenuAndReminderFlowTest {
         )
 
         openNote()
-        press(KeyEvent.KEYCODE_STAR)
-        composeRule.onNodeWithText("Delete note", substring = true).assertExists()
+        app.note.openMore()
+        app.composeRule.onNodeWithText("Delete note", substring = true).assertExists()
         // The appended item makes the menu item-scoped: Remind, Edit item,
         // Delete item, Pin, Turn into checklist, Edit note, Delete note — row 7,
         // selected by its number so the row set cannot shift the choice.
-        press(KeyEvent.KEYCODE_7)
-        composeRule.onNodeWithText("Delete note?").assertExists()
-        composeRule.onNodeWithText("Delete").performClick()
+        app.more.deleteNoteByShortcut()
+        app.more.awaitDeleteNoteDialog()
+        app.more.confirmDeleteDialog()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduledAlarms().isEmpty() }
+        app.await(timeoutMillis = 5_000) { scheduledAlarms().isEmpty() }
         assertTrue(
             "the note's and items' alarms must all be disarmed",
             scheduledAlarms().isEmpty(),
         )
-        composeRule.waitUntil(timeoutMillis = 5_000) { postedNotifications().isEmpty() }
+        app.await(timeoutMillis = 5_000) { postedNotifications().isEmpty() }
         assertTrue("and its posted reminder must be cancelled", postedNotifications().isEmpty())
         assertTrue(
             "the note must be deleted",
@@ -684,13 +633,12 @@ class MenuAndReminderFlowTest {
     @Test
     fun `Find results hide obvious hints and OK opens the focused result`() {
         runBlocking { repository.createTextNote("Wifi password is hunter2") }
-        press(KeyEvent.KEYCODE_POUND)
-        composeRule.onNode(hasSetTextAction()).performTextInput("hunter2")
-        composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.list.openFind()
+        app.find.typeQuery("hunter2")
+        app.find.focusFirstResult()
 
-        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
-        centre()
+        app.find.assertHintBarHidden()
+        app.find.openFocusedResult()
 
         assertTrue("the selected hit must open", onScreen("Wifi password is hunter2"))
         assertFalse("and Find must be gone", onScreen("Find:"))
@@ -701,41 +649,40 @@ class MenuAndReminderFlowTest {
     fun `Remind hides obvious hints and OK applies the focused preset`() {
         openRemindScreen()
 
-        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
-        centre()
+        app.remind.assertHintBarHidden()
+        app.remind.selectInOneHour()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { scheduledAlarms().size == 1 }
+        app.await(timeoutMillis = 5_000) { scheduledAlarms().size == 1 }
         assertTrue("the focused preset must have been applied", scheduledAlarms().isNotEmpty())
     }
 
     /** Settings shows Adjust on adjustable rows, hides hints on action rows, and OK cycles the focused row. */
     @Test
     fun `Settings hides obvious hints and OK cycles the focused row`() {
-        openSettings()
+        app.settings.openFromListViaDpad()
 
-        composeRule.onNodeWithText("Adjust").assertIsDisplayed()
-        centre()
+        app.settings.assertAdjustHintShown()
+        app.settings.cycleFocused()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Theme: Light") }
+        app.settings.awaitTheme("Light")
         assertTrue("the focused row's action must have run", onScreen("Theme: Light"))
 
         // Action rows (row 2 is Notifications) have no Left/Right adjust and hide obvious OK/Back hints.
-        repeat(2) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
+        app.settings.focusRow(2)
+        app.settings.assertHintBarHidden()
     }
 
     /** Licences hides obvious OK/Back hints while OK still opens the focused row's full text. */
     @Test
     fun `Licences hides obvious hints and OK opens the focused row`() {
-        openSettings()
-        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        centre()
+        app.settings.openFromListViaDpad()
+        app.settings.openLicences()
         assertTrue("the first row is a full-text licence", onScreen("Apache License 2.0"))
 
-        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
-        centre()
+        app.settings.assertHintBarHidden()
+        app.settings.openFirstLicence()
 
-        composeRule.waitUntil(timeoutMillis = 10_000) { onScreen("TERMS AND CONDITIONS") }
+        app.settings.awaitLicenceText("TERMS AND CONDITIONS")
     }
 
     // -------------------------------------------------------------------- find
@@ -747,18 +694,17 @@ class MenuAndReminderFlowTest {
             delay(10)
             repository.createTextNote("Wifi password is hunter2")
         }
-        press(KeyEvent.KEYCODE_POUND)
+        app.list.openFind()
         assertTrue("the query field must be on screen", onScreen("Find:"))
 
-        composeRule.onNode(hasSetTextAction()).performTextInput("hunter2")
-        composeRule.waitForIdle()
+        app.find.typeQuery("hunter2")
 
-        composeRule.onNodeWithText("Wifi password is hunter2").assertExists()
-        composeRule.onNodeWithText("Unrelated").assertDoesNotExist()
+        app.composeRule.onNodeWithText("Wifi password is hunter2").assertExists()
+        app.composeRule.onNodeWithText("Unrelated").assertDoesNotExist()
 
         // Down moves focus off the field into the results, then OK opens the hit.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
+        app.find.focusFirstResult()
+        app.find.openFocusedResult()
 
         assertTrue("the hit must open", onScreen("Wifi password is hunter2"))
         assertFalse("and the unrelated note must not", onScreen("No notes yet"))
@@ -767,13 +713,12 @@ class MenuAndReminderFlowTest {
     @Test
     fun `Find matches a checklist item and opens its note`() {
         runBlocking { repository.createChecklist("Shopping", listOf("Blue disposable masks")) }
-        press(KeyEvent.KEYCODE_POUND)
-        composeRule.onNode(hasSetTextAction()).performTextInput("masks")
-        composeRule.waitForIdle()
+        app.list.openFind()
+        app.find.typeQuery("masks")
 
-        composeRule.onNodeWithText("Shopping").assertExists()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
+        app.composeRule.onNodeWithText("Shopping").assertExists()
+        app.find.focusFirstResult()
+        app.find.openFocusedResult()
 
         assertTrue("the checklist must open on its item", onScreen("Blue disposable masks"))
     }
@@ -786,15 +731,13 @@ class MenuAndReminderFlowTest {
      */
     @Test
     fun `Find with no hits shows the empty message and hides the OK hint`() {
-        press(KeyEvent.KEYCODE_POUND)
+        app.list.openFind()
         assertTrue("the query field must be on screen", onScreen("Find:"))
 
-        composeRule.onNode(hasSetTextAction()).performTextInput("empty")
-        composeRule.waitForIdle()
+        app.find.typeQuery("empty")
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("No notes match") }
-        composeRule.onNodeWithText("No notes match").assertIsDisplayed()
-        composeRule.onNodeWithText("Open").assertDoesNotExist()
+        app.find.awaitNoMatches()
+        app.find.assertOpenHintHidden()
     }
 
     /**
@@ -808,50 +751,43 @@ class MenuAndReminderFlowTest {
     @Test
     fun `reopening find starts a fresh query so typed keys replace rather than prepend`() {
         runBlocking { repository.createTextNote("Milk") }
-        press(KeyEvent.KEYCODE_POUND)
+        app.list.openFind()
         assertTrue("the query field must be on screen", onScreen("Find:"))
 
-        composeRule.onNode(hasSetTextAction()).performTextInput("milk")
-        composeRule.waitForIdle()
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Milk") }
+        app.find.typeQuery("milk")
+        app.await(timeoutMillis = 5_000) { onScreen("Milk") }
 
         returnToList()
 
-        press(KeyEvent.KEYCODE_POUND)
+        app.list.openFind()
         assertTrue("Find must be back up", onScreen("Find:"))
-        composeRule.waitForIdle()
 
-        val field = composeRule.onNode(hasSetTextAction())
-        field.performTextInput("zzz")
-        field.assertTextEquals("zzz")
+        app.find.typeQuery("zzz")
+        app.find.assertQueryEquals("zzz")
     }
 
     // ---------------------------------------------------------------- settings
 
     @Test
     fun `Settings is reachable from More and Back returns to the list`() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
-        press(KeyEvent.KEYCODE_STAR)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre() // row 2 of the list menu is Settings
+        app.settings.openFromListViaDpad()
 
-        composeRule.onNodeWithText("Theme: ", substring = true).assertExists()
+        app.composeRule.onNodeWithText("Theme: ", substring = true).assertExists()
         assertTrue("the export rows are here too", onScreen("Export JSON"))
 
-        press(KeyEvent.KEYCODE_BACK)
+        app.back()
         assertTrue("Back returns to the list", onScreen("Notes"))
     }
 
     @Test
     fun `the hint bar setting can be cycled with OK`() {
-        openSettings()
+        app.settings.openFromListViaDpad()
         assertTrue("the full hint bar is the default", onScreen("Hint bar: Full"))
 
         // Row 0 is Theme; the hint bar style is row 1.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen("Hint bar: Compact") }
+        app.settings.focusRow(1)
+        app.settings.cycleFocused()
+        app.settings.awaitHintBar("Compact")
         assertFalse(onScreen("Hint bar: Full"))
     }
 
@@ -859,20 +795,16 @@ class MenuAndReminderFlowTest {
 
     @Test
     fun `the licence list opens a licence and reads its text off disk`() {
-        openSettings()
-        // Settings rows: Theme, Hint bar, Notifications, Exact alarms, Export
-        // JSON, Export Markdown, Licences.
-        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        composeRule.onNodeWithText("Licences").assertExists()
-        centre()
+        app.settings.openFromListViaDpad()
+        app.settings.openLicences()
 
-        composeRule.onNodeWithText("Licences", substring = true).assertExists()
+        app.composeRule.onNodeWithText("Licences", substring = true).assertExists()
         // The header's subtitle counts the libraries, with its two leading
         // spaces, so match it as a substring.
-        composeRule.onNodeWithText("libraries", substring = true).assertExists()
+        app.composeRule.onNodeWithText("libraries", substring = true).assertExists()
         assertTrue("the first row is the Apache licence", onScreen("Apache License 2.0"))
 
-        centre() // row 0 is a full-text licence, so this opens its text
+        app.settings.openFirstLicence() // row 0 is a full-text licence, so this opens its text
         assertTrue("the licence screen opened", onScreen("Apache License 2.0"))
         assertFalse(
             "and it did not fall back to the unavailable message",
@@ -880,9 +812,9 @@ class MenuAndReminderFlowTest {
         )
         // The asset is read on a background dispatcher, so poll for the text
         // rather than asserting against a single idle frame.
-        composeRule.waitUntil(timeoutMillis = 10_000) { onScreen("TERMS AND CONDITIONS") }
+        app.settings.awaitLicenceText("TERMS AND CONDITIONS")
 
-        press(KeyEvent.KEYCODE_BACK)
+        app.back()
         assertTrue("Back returns to the licence list", onScreen("libraries"))
     }
 
@@ -895,15 +827,14 @@ class MenuAndReminderFlowTest {
      */
     @Test
     fun `Back on Licences returns to Settings and a second Back to the list`() {
-        openSettings()
-        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        centre()
+        app.settings.openFromListViaDpad()
+        app.settings.openLicences()
         assertTrue("Licences must be open", onScreen("libraries"))
 
-        press(KeyEvent.KEYCODE_BACK)
+        app.back()
         assertTrue("Back must return to Settings", onScreen("Theme: "))
 
-        press(KeyEvent.KEYCODE_BACK)
+        app.back()
         assertTrue("a second Back returns to the list", onScreen("Notes"))
     }
 
@@ -915,15 +846,13 @@ class MenuAndReminderFlowTest {
      */
     @Test
     fun `OK on a licence paragraph is a no-op`() {
-        openSettings()
-        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        centre()
-        centre() // row 0 is a full-text licence; the asset loads on a background dispatcher
-        composeRule.waitUntil(timeoutMillis = 10_000) { onScreen("TERMS AND CONDITIONS") }
+        app.settings.openFromListViaDpad()
+        app.settings.openLicences()
+        app.settings.openFirstLicence() // row 0 is a full-text licence; the asset loads on a background dispatcher
+        app.settings.awaitLicenceText("TERMS AND CONDITIONS")
 
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
-        composeRule.waitForIdle()
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.press(KeyEvent.KEYCODE_DPAD_CENTER)
 
         assertTrue("the licence text must still be open", onScreen("Apache License 2.0"))
         assertFalse("OK must not pop back to the licence list", onScreen("Full text"))
@@ -936,27 +865,18 @@ class MenuAndReminderFlowTest {
      */
     @Test
     fun `the About row shows the app version`() {
-        openSettings()
+        app.settings.openFromListViaDpad()
         // Settings rows: Theme, Hint bar, Notifications, Exact alarms, Export
         // JSON, Export Markdown, Licences, About.
-        repeat(7) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        val versionName = composeRule.activity.packageManager
-            .getPackageInfo(composeRule.activity.packageName, 0)
+        app.settings.focusRow(7)
+        val versionName = app.activity.packageManager
+            .getPackageInfo(app.activity.packageName, 0)
             .versionName
 
-        composeRule.onNodeWithText("Notes v$versionName").assertExists()
+        app.composeRule.onNodeWithText("Notes v$versionName").assertExists()
     }
 
     // ------------------------------------------------------------------ helpers
-
-    private fun openSettings() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
-        press(KeyEvent.KEYCODE_STAR)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
-        assertTrue("we must be on Settings", onScreen("Theme: "))
-    }
 
     private fun formatTimeInDefaultZone(atMillis: Long): String =
         java.time.Instant.ofEpochMilli(atMillis)
@@ -965,11 +885,11 @@ class MenuAndReminderFlowTest {
 
     /** Consumes every started intent, so a later wait can only see new launches. */
     private fun drainStartedIntents() {
-        composeRule.waitForIdle()
-        while (composeRule.activity.nextStartedIntent() != null) {
+        app.waitForIdle()
+        while (app.activity.nextStartedIntent() != null) {
             // drain plain starts
         }
-        while (shadowOf(composeRule.activity).nextStartedActivityForResult != null) {
+        while (shadowOf(app.activity).nextStartedActivityForResult != null) {
             // drain for-result starts
         }
     }
@@ -982,11 +902,11 @@ class MenuAndReminderFlowTest {
      */
     private fun awaitStarted(action: String): Intent {
         var found: Intent? = null
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.activity.nextStartedIntent()?.let {
+        app.await(timeoutMillis = 10_000) {
+            app.activity.nextStartedIntent()?.let {
                 if (it.action == action) found = it
             }
-            shadowOf(composeRule.activity).nextStartedActivityForResult?.intent?.let {
+            shadowOf(app.activity).nextStartedActivityForResult?.intent?.let {
                 if (it.action == action) found = it
             }
             found != null

@@ -2,11 +2,7 @@ package com.crowleysimon.notes
 
 import android.Manifest
 import android.app.Application
-import android.view.KeyEvent
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
@@ -21,8 +17,8 @@ import com.crowleysimon.notes.status.NotesStatusProvider
 import com.crowleysimon.notes.status.NotesStatusStore
 import com.crowleysimon.notes.status.notesStatusPermissionCheck
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.nextStartedIntent
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -30,7 +26,6 @@ import java.time.Duration as JavaDuration
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.inject.Inject
-import kotlin.time.Duration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -70,9 +65,7 @@ class SettingsAndStatusFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>(
-        ComposeUiTestConfig(inputMode = InputMode.Keyboard, testTimeout = Duration.INFINITE),
-    )
+    val app = NotesAppRobot.keyboardWithInfiniteTimeout()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -88,8 +81,8 @@ class SettingsAndStatusFlowTest {
         previousPermissionCheck = notesStatusPermissionCheck
         notesStatusPermissionCheck = { android.content.pm.PackageManager.PERMISSION_GRANTED }
         hiltRule.inject()
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        shadowOf(app).grantPermissions(
+        val appContext = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(appContext).grantPermissions(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.POST_NOTIFICATIONS,
         )
@@ -108,139 +101,111 @@ class SettingsAndStatusFlowTest {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
     }
 
-    private fun press(keyCode: Int) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode) }
-        composeRule.waitForIdle()
-    }
-
-    private fun pressBack() {
-        composeRule.activityRule.scenario.onActivity {
-            it.onBackPressedDispatcher.onBackPressed()
-        }
-        composeRule.waitForIdle()
-    }
-
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun awaitText(text: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
-    }
-
-    private fun openSettings() {
-        awaitText("Notes")
-        press(KeyEvent.KEYCODE_STAR)
-        awaitText("New text note")
-        press(KeyEvent.KEYCODE_3)
-        awaitText("Theme: ")
+        app.await(timeoutMillis = 5_000) { onScreen(text) }
     }
 
     @Test
     fun `Left and Right adjust Theme and Hint bar and persist across activity recreation`() {
-        openSettings()
-        awaitText("Theme: System")
-        awaitText("Hint bar: Full")
+        app.settings.openFromListByShortcut()
+        app.settings.awaitTheme("System")
+        app.settings.awaitHintBar("Full")
 
         // Right cycles forward (System -> Light), Left cycles backward (Light -> System -> Dark).
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        awaitText("Theme: Light")
-        press(KeyEvent.KEYCODE_DPAD_LEFT)
-        awaitText("Theme: System")
-        press(KeyEvent.KEYCODE_DPAD_LEFT)
-        awaitText("Theme: Dark")
+        app.settings.adjustNext()
+        app.settings.awaitTheme("Light")
+        app.settings.adjustPrevious()
+        app.settings.awaitTheme("System")
+        app.settings.adjustPrevious()
+        app.settings.awaitTheme("Dark")
 
         // Move down to Hint bar and adjust with Right: Full -> Compact -> Off.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        awaitText("Hint bar: Compact")
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        awaitText("Hint bar: Off")
+        app.settings.focusRow(1)
+        app.settings.adjustNext()
+        app.settings.awaitHintBar("Compact")
+        app.settings.adjustNext()
+        app.settings.awaitHintBar("Off")
 
         // Recreate the activity and verify both settings survive on screen and in DataStore.
-        composeRule.activityRule.scenario.recreate()
-        composeRule.waitForIdle()
+        app.recreate()
 
-        awaitText("Theme: Dark")
-        awaitText("Hint bar: Off")
+        app.settings.awaitTheme("Dark")
+        app.settings.awaitHintBar("Off")
         assertEquals(ThemeMode.DARK, runBlocking { settings.themeMode.first() })
         assertEquals(HintBarStyle.OFF, runBlocking { settings.hintBarStyle.first() })
 
         // Returning to ListScreen with Hint bar: Off must hide the bottom hint bar labels.
-        pressBack()
-        awaitText("No notes yet")
-        composeRule.onNodeWithText("New").assertDoesNotExist()
-        composeRule.onNodeWithText("Find").assertDoesNotExist()
-        composeRule.onNodeWithText("More").assertDoesNotExist()
+        app.dispatchBack()
+        app.list.awaitEmpty()
+        app.list.assertHintBarHidden()
     }
 
     @Test
     fun `Left and Right on non-adjustable Settings rows are no-ops`() {
-        openSettings()
-        awaitText("Theme: System")
+        app.settings.openFromListByShortcut()
+        app.settings.awaitTheme("System")
 
         // Row 2 is Notifications (Theme, Hint bar, Notifications).
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        app.settings.focusRow(2)
+        app.settings.adjustNext()
+        app.settings.adjustPrevious()
 
-        composeRule.onNodeWithText("Theme: System").assertIsDisplayed()
+        app.composeRule.onNodeWithText("Theme: System").assertIsDisplayed()
         assertNull(
             "horizontal keys on Notifications must not launch a system settings intent",
-            composeRule.activity.nextStartedIntent(),
+            app.activity.nextStartedIntent(),
         )
     }
 
     @Test
     fun `recreating on LicenceText restores the deep stack and Back unwinds to List`() {
-        openSettings()
+        app.settings.openFromListByShortcut()
         awaitText("Licences")
 
-        // Row 6 is Licences (0=Theme, 1=Hint bar, 2=Notifications, 3=Exact alarms,
-        // 4=Export JSON, 5=Export Markdown, 6=Licences).
-        repeat(6) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("Full text")
+        app.settings.openLicences()
+        app.settings.awaitLicenceList()
 
         // Row 0 is Apache License 2.0.
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.settings.openFirstLicence()
         awaitText("Apache License")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Full text") }
+        app.await(timeoutMillis = 5_000) { !onScreen("Full text") }
 
         // Recreate at depth 3 (List -> Settings -> Licences -> LicenceText).
-        composeRule.activityRule.scenario.recreate()
-        composeRule.waitForIdle()
+        app.recreate()
         awaitText("Apache License")
 
         // Unwind one level at a time back to List.
-        pressBack()
-        awaitText("Full text")
+        app.dispatchBack()
+        app.settings.awaitLicenceList()
 
-        pressBack()
-        awaitText("Theme: ")
+        app.dispatchBack()
+        app.settings.awaitShown()
 
-        pressBack()
-        awaitText("No notes yet")
+        app.dispatchBack()
+        app.list.awaitEmpty()
     }
 
     @Test
     fun `setting and clearing a reminder through RemindScreen updates NotesStatusProvider`() {
         runBlocking { repository.createTextNote("Dentist appointment") }
 
-        awaitText("Dentist appointment")
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.list.awaitNote("Dentist appointment")
+        app.list.openFocused()
         awaitText("Dentist appointment")
 
         // Star -> Remind me… (digit 1) -> In 1 hour (row 0) -> OK.
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.openMore()
         awaitText("Remind me…")
-        press(KeyEvent.KEYCODE_1)
-        awaitText("In 1 hour")
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.more.openRemindByShortcut()
+        app.remind.awaitShown()
+        app.remind.selectInOneHour()
 
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            NotesStatusStore.read(app) != null
+        val appContext = ApplicationProvider.getApplicationContext<Application>()
+        app.await(timeoutMillis = 5_000) {
+            NotesStatusStore.read(appContext) != null
         }
 
         val expectedDue = BASE_TIME.plus(JavaDuration.ofHours(1)).toEpochMilli()
@@ -261,18 +226,16 @@ class SettingsAndStatusFlowTest {
             assertEquals("Dentist appointment", cursor.getString(titleIdx))
             assertEquals(expectedDue, cursor.getLong(dueIdx))
         }
-        assertNotNull(NotesStatusStore.read(app))
+        assertNotNull(NotesStatusStore.read(appContext))
 
         // Clear the reminder through RemindScreen: presets (4) + Clear reminder (row 4).
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.openMore()
         awaitText("Remind me…")
-        press(KeyEvent.KEYCODE_1)
-        awaitText("Clear reminder")
-        repeat(4) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.more.openRemindByShortcut()
+        app.remind.clearReminder()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            NotesStatusStore.read(app) == null
+        app.await(timeoutMillis = 5_000) {
+            NotesStatusStore.read(appContext) == null
         }
         provider.query(
             FamilyStatusContract.Notes.CONTENT_URI,

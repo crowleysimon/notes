@@ -3,27 +3,16 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.AlarmManager
 import android.app.Application
-import android.view.KeyEvent
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.di.TestAppModule
 import com.crowleysimon.notes.reminders.ReminderScheduler
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.dispatchKeyDown
-import com.crowleysimon.notes.testing.dispatchKeyUp
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -31,7 +20,6 @@ import java.time.Duration as JavaDuration
 import java.time.Instant
 import java.time.ZoneOffset
 import javax.inject.Inject
-import kotlin.time.Duration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -66,9 +54,7 @@ class ChecklistWorkflowFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>(
-        ComposeUiTestConfig(inputMode = InputMode.Keyboard, testTimeout = Duration.INFINITE),
-    )
+    val app = NotesAppRobot.keyboardWithInfiniteTimeout()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -93,32 +79,11 @@ class ChecklistWorkflowFlowTest {
         TestAppModule.clock.reset()
     }
 
-    private fun press(keyCode: Int, repeatCount: Int = 0) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode, repeatCount) }
-        composeRule.waitForIdle()
-    }
-
-    private fun held(keyCode: Int, repeats: Int = 3) {
-        for (repeat in 0..repeats) {
-            composeRule.runOnUiThread { composeRule.activity.dispatchKeyDown(keyCode, repeat) }
-            composeRule.waitForIdle()
-        }
-        composeRule.runOnUiThread { composeRule.activity.dispatchKeyUp(keyCode, repeats) }
-        composeRule.waitForIdle()
-    }
-
-    private fun pressBack() {
-        composeRule.activityRule.scenario.onActivity {
-            it.onBackPressedDispatcher.onBackPressed()
-        }
-        composeRule.waitForIdle()
-    }
-
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun awaitText(text: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
+        app.await(timeoutMillis = 5_000) { onScreen(text) }
     }
 
     private fun scheduledAlarmsCount(): Int {
@@ -138,26 +103,26 @@ class ChecklistWorkflowFlowTest {
         // must still sort ahead because it remains pinned.
         TestAppModule.clock.advanceBy(JavaDuration.ofMinutes(1))
 
-        awaitText("First pinned")
-        awaitText("Second pinned")
+        app.list.awaitNote("First pinned")
+        app.list.awaitNote("Second pinned")
 
         // Second pinned is newer and pinned, so it sits at row 0; OK opens it.
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.list.openFocused()
         awaitText("Second body")
 
         // Star opens note-context More: 1=Remind, 2=Unpin.
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.openMore()
         awaitText("Unpin")
-        press(KeyEvent.KEYCODE_2)
+        app.more.unpinByShortcut()
 
         // Back on the note screen; wait for Room to persist pinned = false.
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        app.await(timeoutMillis = 5_000) {
             runBlocking { repository.getNote(secondId)?.note?.pinned == false }
         }
         assertFalse(runBlocking { repository.getNote(secondId) }!!.note.pinned)
 
-        pressBack()
-        awaitText("First pinned")
+        app.dispatchBack()
+        app.list.awaitNote("First pinned")
 
         // Both Room and the list order must now put First pinned ahead of Second pinned.
         val notes = runBlocking { repository.observeNotes().first() }
@@ -172,32 +137,30 @@ class ChecklistWorkflowFlowTest {
             repository.createChecklist("Errands", listOf("Milk", "Bread"))
         }
 
-        awaitText("Errands")
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("[ ] Milk")
+        app.list.awaitNote("Errands")
+        app.list.openFocused()
+        app.note.awaitItemUnchecked("Milk")
 
         // Checklist with focused item: 1=Remind, 2=Edit item, 3=Delete item,
         // 4=Pin to top, 5=Edit title, 6=Delete note.
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.openMore()
         awaitText("Edit title")
-        press(KeyEvent.KEYCODE_5)
+        app.more.editTitleByShortcut()
 
         awaitText("Save · changes are kept")
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("Weekly shop")
-        composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.edit.replaceText("Weekly shop")
+        app.edit.saveViaKeyboard()
 
-        awaitText("[ ] Milk")
+        app.note.awaitItemUnchecked("Milk")
         awaitText("Weekly shop")
 
         val stored = runBlocking { repository.getNote(checklistId) }!!
         assertEquals("Weekly shop", stored.note.body)
         assertEquals(listOf("Milk", "Bread"), stored.activeItems.map { it.text })
 
-        pressBack()
-        awaitText("Notes")
-        composeRule.onNodeWithText("Weekly shop").assertIsDisplayed()
+        app.dispatchBack()
+        app.list.awaitShown()
+        app.composeRule.onNodeWithText("Weekly shop").assertIsDisplayed()
     }
 
     @Test
@@ -222,30 +185,29 @@ class ChecklistWorkflowFlowTest {
         }
         assertEquals("both item alarms must be armed initially", 2, scheduledAlarmsCount())
 
-        awaitText("Tasks")
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("[ ] First task")
-        awaitText("[ ] Second task")
+        app.list.awaitNote("Tasks")
+        app.list.openFocused()
+        app.note.awaitItemUnchecked("First task")
+        app.note.awaitItemUnchecked("Second task")
 
         // Focus Second task, open More, choose Delete item (digit 3).
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.moveDown()
+        app.note.openMore()
         awaitText("Delete item")
-        press(KeyEvent.KEYCODE_3)
-        awaitText("Delete item?")
+        app.more.deleteItemByShortcut()
+        app.more.awaitDeleteItemDialog()
 
         // Cancelling first must leave both items and both alarms untouched.
-        composeRule.onNode(hasText("Cancel") and isEnabled()).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Delete item?") }
+        app.more.cancelDeleteDialog("Delete item?")
         assertEquals(2, runBlocking { repository.getNote(checklistId)!!.activeItems.size })
         assertEquals(2, scheduledAlarmsCount())
 
         // Re-open Delete item and confirm.
-        press(KeyEvent.KEYCODE_3)
-        awaitText("Delete item?")
-        composeRule.onNodeWithText("Delete").performClick()
+        app.more.deleteItemByShortcut()
+        app.more.awaitDeleteItemDialog()
+        app.more.confirmDeleteDialog()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        app.await(timeoutMillis = 5_000) {
             !onScreen("[ ] Second task") && onScreen("  0/1")
         }
         val remaining = runBlocking { repository.getNote(checklistId)!!.activeItems }
@@ -263,20 +225,20 @@ class ChecklistWorkflowFlowTest {
             repository.createChecklist("Groceries", listOf("Apples", "Bananas", "Cherries"))
         }
 
-        awaitText("Groceries")
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("[ ] Apples")
+        app.list.awaitNote("Groceries")
+        app.list.openFocused()
+        app.note.awaitItemUnchecked("Apples")
 
         // Move focus to Bananas (index 1), visit More, then Back out.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_STAR)
+        app.note.moveDown()
+        app.note.openMore()
         awaitText("Edit item")
-        pressBack()
-        awaitText("[ ] Bananas")
+        app.dispatchBack()
+        app.note.awaitItemUnchecked("Bananas")
 
         // OK must toggle the remembered Bananas row, not reset to Apples.
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("[x] Bananas")
+        app.note.toggleFocusedItem()
+        app.note.awaitItemChecked("Bananas")
 
         val items = runBlocking { repository.getNote(checklistId)!!.activeItems }
         assertFalse("Apples must stay unchecked", items[0].checked)
@@ -288,18 +250,18 @@ class ChecklistWorkflowFlowTest {
     fun `held OK on a text note opens the editor exactly once`() {
         runBlocking { repository.createTextNote("Quick memo\nLine two body") }
 
-        awaitText("Quick memo")
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.list.awaitNote("Quick memo")
+        app.list.openFocused()
         awaitText("Line two body")
 
-        held(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3)
+        app.note.holdOpenEditor(repeats = 3)
         awaitText("Save · changes are kept")
 
         // A single Back must return straight to the note screen, proving the
         // held OK did not stack multiple Edit screens.
-        pressBack()
+        app.dispatchBack()
         awaitText("Line two body")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
+        app.await(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
     }
 
     private companion object {

@@ -4,18 +4,14 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.provider.Settings
-import android.view.KeyEvent
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NoteKind
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.nextStartedIntent
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -57,7 +53,7 @@ class FocusMemoryFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -79,33 +75,26 @@ class FocusMemoryFlowTest {
         org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
     }
 
-    private fun press(keyCode: Int, repeatCount: Int = 0) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode, repeatCount) }
-        composeRule.waitForIdle()
-    }
-
-    private fun centre(repeatCount: Int = 0) = press(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount)
-
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun openMoreWithStar() {
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
-        press(KeyEvent.KEYCODE_STAR)
+        app.list.assertShown()
+        app.list.openMore()
         assertTrue("Star opens the list-context More menu", onScreen("New text note"))
     }
 
     private fun openSettings() {
         openMoreWithStar()
         // Digit 3 is Settings, independent of where More's own memory sits.
-        press(KeyEvent.KEYCODE_3)
+        app.more.openSettingsByShortcut()
         assertTrue("we must be on Settings", onScreen("Theme: "))
     }
 
     private fun awaitStarted(action: String): Intent {
         var found: Intent? = null
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.activity.nextStartedIntent()?.let { if (it.action == action) found = it }
+        app.await(timeoutMillis = 10_000) {
+            app.activity.nextStartedIntent()?.let { if (it.action == action) found = it }
             found != null
         }
         return found!!
@@ -114,12 +103,12 @@ class FocusMemoryFlowTest {
     @Test
     fun `the focused More row is restored on revisit`() {
         openMoreWithStar()
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_BACK)
-        composeRule.onNodeWithText("Notes").assertIsDisplayed()
+        app.more.moveDown()
+        app.back()
+        app.list.assertShown()
 
-        press(KeyEvent.KEYCODE_STAR)
-        centre()
+        app.list.openMore()
+        app.more.confirmFocused()
 
         // Row 1 (New checklist) was focused before leaving, so OK must land there
         // and write a CHECKLIST; a lost selection lands on row 0 and writes TEXT.
@@ -134,18 +123,17 @@ class FocusMemoryFlowTest {
     fun `the focused Settings row is restored on revisit`() {
         openSettings()
         // Row 2 is Notifications (Theme, Hint bar, Notifications).
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_BACK)
+        app.settings.focusRow(2)
+        app.back()
         assertTrue("Back must return to the list", onScreen("Notes"))
 
         openSettings()
-        centre()
+        app.settings.cycleFocused()
 
         val intent = awaitStarted(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         assertEquals(
             "the restored row must be Notifications, not Theme",
-            composeRule.activity.packageName,
+            app.activity.packageName,
             intent.getStringExtra(Settings.EXTRA_APP_PACKAGE),
         )
         assertTrue("Theme must not have cycled", onScreen("Theme: System"))

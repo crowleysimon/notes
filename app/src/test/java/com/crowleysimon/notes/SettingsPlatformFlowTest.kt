@@ -8,8 +8,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
-import android.view.KeyEvent
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
@@ -17,8 +15,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.InMemoryDocumentsProvider
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.settings.SettingsStore
-import com.crowleysimon.notes.testing.dispatchKey
 import com.crowleysimon.notes.testing.nextStartedIntent
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -28,7 +26,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -62,7 +59,7 @@ class SettingsPlatformFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -88,35 +85,11 @@ class SettingsPlatformFlowTest {
         ApplicationProvider.getApplicationContext<Application>()
             .getSystemService(NotificationManager::class.java)
 
-    private fun press(keyCode: Int) {
-        composeRule.activity.dispatchKey(keyCode)
-        composeRule.waitForIdle()
-    }
-
-    private fun centre() = press(KeyEvent.KEYCODE_DPAD_CENTER)
-
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun await(text: String) {
-        composeRule.waitUntil(timeoutMillis = 10_000) { onScreen(text) }
-    }
-
-    /**
-     * From the list: Star into the More menu and down to row 2, which is Settings.
-     * Rows: New note, New checklist, Settings.
-     */
-    private fun openSettings() {
-        await("Notes")
-        press(KeyEvent.KEYCODE_STAR)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        centre()
-        await("Theme: ")
-    }
-
-    private fun focusRow(fromFirst: Int) {
-        repeat(fromFirst) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        app.await(timeoutMillis = 10_000) { onScreen(text) }
     }
 
     /**
@@ -135,9 +108,9 @@ class SettingsPlatformFlowTest {
     private val started = mutableListOf<Intent>()
 
     private fun collectStarted() {
-        composeRule.activity.nextStartedIntent()?.let { addStarted(it) }
+        app.activity.nextStartedIntent()?.let { addStarted(it) }
         while (true) {
-            val forResult = shadowOf(composeRule.activity).nextStartedActivityForResult ?: break
+            val forResult = shadowOf(app.activity).nextStartedActivityForResult ?: break
             addStarted(forResult.intent)
         }
     }
@@ -150,7 +123,7 @@ class SettingsPlatformFlowTest {
 
     /** Waits for an intent with [action] to be started and returns it. */
     private fun awaitStarted(action: String): Intent {
-        composeRule.waitUntil(timeoutMillis = 10_000) {
+        app.await(timeoutMillis = 10_000) {
             collectStarted()
             started.any { it.action == action }
         }
@@ -166,16 +139,16 @@ class SettingsPlatformFlowTest {
      */
     @Test
     fun the_notifications_row_opens_this_apps_notification_settings() {
-        openSettings()
-        focusRow(2)
-        composeRule.onNodeWithText("Notifications: ", substring = true).assertExists()
+        app.settings.openFromListViaDpad()
+        app.settings.focusRow(2)
+        app.composeRule.onNodeWithText("Notifications: ", substring = true).assertExists()
 
-        centre()
+        app.settings.cycleFocused()
 
         val intent = awaitStarted(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         assertEquals(
             "it must be this app's own notification settings",
-            composeRule.activity.packageName,
+            app.activity.packageName,
             intent.getStringExtra(Settings.EXTRA_APP_PACKAGE),
         )
     }
@@ -183,9 +156,9 @@ class SettingsPlatformFlowTest {
     /** The row reports the *live* permission, not a value cached in settings. */
     @Test
     fun the_notifications_row_says_off_when_the_permission_is_denied() {
-        openSettings()
+        app.settings.openFromListViaDpad()
 
-        await("Notifications: Off")
+        app.settings.awaitNotifications("Off")
     }
 
     /**
@@ -195,19 +168,19 @@ class SettingsPlatformFlowTest {
      */
     @Test
     fun the_notifications_row_updates_when_the_permission_changes_and_the_screen_resumes() {
-        openSettings()
-        await("Notifications: Off")
+        app.settings.openFromListViaDpad()
+        app.settings.awaitNotifications("Off")
 
         shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        composeRule.activityRule.scenario.moveToState(
+        app.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.CREATED,
         )
-        composeRule.activityRule.scenario.moveToState(
+        app.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.RESUMED,
         )
 
-        await("Notifications: On")
+        app.settings.awaitNotifications("On")
     }
 
     /**
@@ -216,15 +189,15 @@ class SettingsPlatformFlowTest {
      */
     @Test
     fun the_exact_alarm_row_opens_the_system_request_for_this_package() {
-        openSettings()
-        focusRow(3)
+        app.settings.openFromListViaDpad()
+        app.settings.focusRow(3)
         await("Exact alarms: ")
 
-        centre()
+        app.settings.cycleFocused()
 
         val intent = awaitStarted(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
         assertEquals(
-            "package:${composeRule.activity.packageName}",
+            "package:${app.activity.packageName}",
             intent.dataString,
         )
     }
@@ -236,18 +209,18 @@ class SettingsPlatformFlowTest {
      */
     @Test
     fun the_exact_alarm_row_follows_the_live_platform_permission() {
-        openSettings()
-        await("Exact alarms: Not allowed")
+        app.settings.openFromListViaDpad()
+        app.settings.awaitExactAlarms("Not allowed")
 
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
-        composeRule.activityRule.scenario.moveToState(
+        app.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.CREATED,
         )
-        composeRule.activityRule.scenario.moveToState(
+        app.scenario.moveToState(
             androidx.lifecycle.Lifecycle.State.RESUMED,
         )
 
-        await("Exact alarms: Allowed")
+        app.settings.awaitExactAlarms("Allowed")
     }
 
     // --------------------------------------------------------------- the export
@@ -259,11 +232,11 @@ class SettingsPlatformFlowTest {
      */
     @Test
     fun the_json_export_row_opens_the_document_picker_for_a_new_backup() {
-        openSettings()
-        focusRow(4)
+        app.settings.openFromListViaDpad()
+        app.settings.focusRow(4)
         await("Export JSON")
 
-        centre()
+        app.settings.cycleFocused()
 
         val intent = awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE)
         assertNull("A directory tree, not a filename, is selected before creation", intent.data)
@@ -272,11 +245,11 @@ class SettingsPlatformFlowTest {
     /** The same row with Markdown: a different MIME type and extension. */
     @Test
     fun the_markdown_export_row_opens_the_picker_for_text_markdown() {
-        openSettings()
-        focusRow(5)
+        app.settings.openFromListViaDpad()
+        app.settings.focusRow(5)
         await("Export Markdown")
 
-        centre()
+        app.settings.cycleFocused()
 
         val intent = awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE)
         assertTrue("the picker must be an explicit open-document-tree request", intent.action == Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -290,26 +263,26 @@ class SettingsPlatformFlowTest {
      */
     @Test
     fun a_completed_export_creates_a_new_file_and_never_changes_an_existing_selection() {
-        openSettings()
-        focusRow(4)
+        app.settings.openFromListViaDpad()
+        app.settings.focusRow(4)
         val uri = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/tree/folder")
         val oldDocument = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/document/last-good")
-        val provider = InMemoryDocumentsProvider.register(composeRule.activity.contentResolver)
+        val provider = InMemoryDocumentsProvider.register(app.activity.contentResolver)
         provider.documents[oldDocument] = "last good".toByteArray()
-        shadowOf(composeRule.activity.contentResolver).registerOutputStream(
+        shadowOf(app.activity.contentResolver).registerOutputStream(
             provider.documentUri(uri),
             provider.output(provider.documentUri(uri)),
         )
 
-        centre()
-        shadowOf(composeRule.activity).receiveResult(
+        app.settings.cycleFocused()
+        shadowOf(app.activity).receiveResult(
             awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
             Activity.RESULT_OK,
             Intent().setData(uri),
         )
 
         await("JSON exported")
-        composeRule.waitUntil(timeoutMillis = 10_000) {
+        app.await(timeoutMillis = 10_000) {
             provider.created.singleOrNull()?.let {
                 provider.documents[it.uri]?.decodeToString()?.contains("\"version\": 1") == true
             } == true
@@ -320,16 +293,16 @@ class SettingsPlatformFlowTest {
 
     @Test
     fun `a denied SAF selection never opens or changes the selected document`() {
-        openSettings()
-        focusRow(4)
+        app.settings.openFromListViaDpad()
+        app.settings.focusRow(4)
         val uri = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/tree/folder")
-        val provider = InMemoryDocumentsProvider.register(composeRule.activity.contentResolver)
+        val provider = InMemoryDocumentsProvider.register(app.activity.contentResolver)
         val oldDocument = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/document/last-good")
         provider.documents[oldDocument] = "last good".toByteArray()
         provider.creationFailure = SecurityException("Persisted tree grant was not present")
 
-        centre()
-        shadowOf(composeRule.activity).receiveResult(
+        app.settings.cycleFocused()
+        shadowOf(app.activity).receiveResult(
             awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
             Activity.RESULT_OK,
             Intent().setData(uri),
@@ -357,15 +330,15 @@ class SettingsPlatformFlowTest {
      */
     @Test
     fun a_cancelled_export_leaves_the_screen_quiet_and_writes_nothing() {
-        openSettings()
-        focusRow(4)
+        app.settings.openFromListViaDpad()
+        app.settings.focusRow(4)
         val uri = Uri.parse("content://test/notes.json")
         val written = StringBuilder()
-        shadowOf(composeRule.activity.contentResolver)
+        shadowOf(app.activity.contentResolver)
             .registerOutputStream(uri, appendingTo(written))
 
-        centre()
-        shadowOf(composeRule.activity).receiveResult(
+        app.settings.cycleFocused()
+        shadowOf(app.activity).receiveResult(
             awaitStarted(Intent.ACTION_OPEN_DOCUMENT_TREE),
             Activity.RESULT_CANCELED,
             Intent().setData(uri),
@@ -389,7 +362,7 @@ class SettingsPlatformFlowTest {
     /** Gives any asynchronous effect behind a negative assertion a chance to land. */
     private fun settle() {
         repeat(10) {
-            composeRule.waitForIdle()
+            app.waitForIdle()
             Thread.sleep(5)
         }
     }
@@ -404,7 +377,7 @@ class SettingsPlatformFlowTest {
     @Test
     fun the_first_launch_asks_for_notification_permission_and_remembers_that_it_did() {
         awaitStarted(REQUEST_PERMISSIONS)
-        composeRule.waitForIdle()
+        app.waitForIdle()
         collectStarted()
 
         assertEquals(
@@ -436,7 +409,7 @@ class SettingsPlatformFlowTest {
     @Test
     fun a_second_launch_does_not_ask_again() {
         awaitStarted(REQUEST_PERMISSIONS)
-        composeRule.waitForIdle()
+        app.waitForIdle()
         collectStarted()
         assertEquals(1, started.count { it.action == REQUEST_PERMISSIONS })
         assertTrue(
@@ -447,7 +420,7 @@ class SettingsPlatformFlowTest {
         var askedAgain = false
         ActivityScenario.launch(MainActivity::class.java).use { second ->
             shadowOf(Looper.getMainLooper()).idle()
-            composeRule.waitForIdle()
+            app.waitForIdle()
             shadowOf(Looper.getMainLooper()).idle()
             second.onActivity { activity ->
                 while (true) {

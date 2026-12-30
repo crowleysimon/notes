@@ -1,14 +1,12 @@
 package com.crowleysimon.notes
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -32,7 +30,7 @@ class MoreFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val app = NotesAppRobot()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -49,52 +47,40 @@ class MoreFlowTest {
     @Test
     fun deleteNoteAsksForConfirmation() {
         runBlocking { repository.createTextNote("Call Mum") }
-        openNote("Call Mum")
+        app.list.openNote("Call Mum")
 
-        composeRule.onNodeWithText("More").performClick()
-        composeRule.onNodeWithText("Delete note", substring = true).performClick()
-        composeRule.onNodeWithText("Delete note?").assertIsDisplayed()
+        app.composeRule.onNodeWithText("More").performClick()
+        app.more.selectOption("Delete note")
+        app.more.awaitDeleteNoteDialog()
         assertEquals(1, runBlocking { repository.observeNotes().first() }.size)
 
-        composeRule.onNode(hasText("Cancel") and isEnabled()).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Delete note?").fetchSemanticsNodes().isEmpty()
-        }
+        app.more.cancelDeleteDialog("Delete note?")
         assertEquals(1, runBlocking { repository.observeNotes().first() }.size)
 
-        composeRule.onNodeWithText("Delete note", substring = true).performClick()
-        composeRule.onNodeWithText("Delete").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("No notes yet").fetchSemanticsNodes().isNotEmpty()
-        }
+        app.more.selectOption("Delete note")
+        app.more.confirmDeleteDialog()
+        app.list.awaitEmpty()
         assertTrue(runBlocking { repository.observeNotes().first() }.isEmpty())
     }
 
     @Test
     fun itemMenuOffersEditAndDelete() {
         runBlocking { repository.createChecklist("Chores", listOf("Bins")) }
-        openNote("Chores")
+        app.list.openNote("Chores")
 
-        composeRule.onNodeWithText("More").performClick()
+        app.composeRule.onNodeWithText("More").performClick()
 
-        composeRule.onNodeWithText("Edit item", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Delete item", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Edit title", substring = true).assertIsDisplayed()
+        app.composeRule.onNodeWithText("Edit item", substring = true).assertIsDisplayed()
+        app.composeRule.onNodeWithText("Delete item", substring = true).assertIsDisplayed()
+        app.composeRule.onNodeWithText("Edit title", substring = true).assertIsDisplayed()
 
-        composeRule.onNodeWithText("Delete item", substring = true).performClick()
-        composeRule.onNodeWithText("Delete item?").assertIsDisplayed()
-        composeRule.onNodeWithText("Delete").performClick()
+        app.more.selectOption("Delete item")
+        app.more.awaitDeleteItemDialog()
+        app.more.confirmDeleteDialog()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Bins", substring = true).fetchSemanticsNodes().isEmpty()
+        app.await(timeoutMillis = 5_000) {
+            app.composeRule.onAllNodesWithText("Bins", substring = true).fetchSemanticsNodes().isEmpty()
         }
         assertEquals(0, runBlocking { repository.observeNotes().first().single().itemCount })
-    }
-
-    private fun openNote(title: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText(title).performClick()
     }
 }
