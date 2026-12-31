@@ -308,7 +308,7 @@ class CaptureSavedItemsFlowTest {
         app.composeRule.onNodeWithText("0/2").assertExists()
 
         app.list.openNote("Chores")
-        app.composeRule.onNodeWithText("[ ] Wash the car", substring = true).assertExists()
+        app.composeRule.onNodeWithText("Wash the car", substring = true).assertExists()
     }
 
     @Test

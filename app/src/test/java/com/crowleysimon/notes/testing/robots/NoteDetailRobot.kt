@@ -2,8 +2,10 @@ package com.crowleysimon.notes.testing.robots
 
 import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -62,34 +64,39 @@ class NoteDetailRobot(private val app: NotesAppRobot) {
 
     fun awaitItemUnchecked(text: String, timeoutMillis: Long = 5_000) {
         app.await(timeoutMillis) {
-            rule.onAllNodesWithText("[ ] $text", substring = true).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(itemStateMatcher(text, ToggleableState.Off))
+                .fetchSemanticsNodes().isNotEmpty()
         }
     }
 
     fun awaitItemChecked(text: String, timeoutMillis: Long = 5_000) {
         app.await(timeoutMillis) {
-            rule.onAllNodesWithText("[x] $text", substring = true).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(itemStateMatcher(text, ToggleableState.On))
+                .fetchSemanticsNodes().isNotEmpty()
         }
     }
 
     fun assertItemUnchecked(text: String) {
-        rule.onNodeWithText("[ ] $text", substring = true).assertIsDisplayed()
+        rule.onNode(itemStateMatcher(text, ToggleableState.Off)).assertIsDisplayed()
     }
 
     fun assertItemChecked(text: String) {
-        rule.onNodeWithText("[x] $text", substring = true).assertIsDisplayed()
+        rule.onNode(itemStateMatcher(text, ToggleableState.On)).assertIsDisplayed()
     }
 
+    private fun itemStateMatcher(text: String, state: ToggleableState): SemanticsMatcher =
+        hasText(text, substring = true) and
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, state)
+
     fun awaitProgress(checked: Int, total: Int, timeoutMillis: Long = 5_000) {
-        // ScreenHeader prefixes its subtitle with two spaces.
-        val subtitle = "  $checked/$total"
+        val subtitle = "$checked/$total"
         app.await(timeoutMillis) {
             rule.onNodeWithText(subtitle).isDisplayed()
         }
     }
 
     fun assertProgress(checked: Int, total: Int) {
-        rule.onNodeWithText("  $checked/$total").assertIsDisplayed()
+        rule.onNodeWithText("$checked/$total").assertIsDisplayed()
     }
 
     fun assertReminderState(state: String) {

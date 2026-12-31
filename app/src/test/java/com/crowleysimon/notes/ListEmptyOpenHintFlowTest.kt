@@ -73,8 +73,8 @@ class ListEmptyOpenHintFlowTest {
 
         app.list.openFocused()
         app.await(timeoutMillis = 5_000) { onScreen("Edit") }
-        // The note body is also its title, so it legitimately appears twice.
-        assertTrue("the opened note's body must be on screen", onScreen("Call Mum\nabout the shed"))
+        // v2 NoteScreen shows the title in ScreenHeader and only the remaining lines in the body.
+        assertTrue("the opened note's body must be on screen", onScreen("about the shed"))
         assertFalse("the list's New hint must be gone on the note screen", onScreen("New"))
     }
 }
