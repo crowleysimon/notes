@@ -13,13 +13,13 @@ import com.crowleysimon.family.ui.theme.familyDarkColorScheme
 import com.crowleysimon.family.ui.theme.familyLightColorScheme
 
 val NotesAccent = FamilyAccent(
-    lightPrimary = Color(0xFF945E00),
+    lightPrimary = Color(0xFF9A6810),
     lightOnPrimary = Color(0xFFFFFFFF),
-    lightPrimaryContainer = Color(0xFFFCECC4),
+    lightPrimaryContainer = Color(0xFFFAF2E0),
     lightOnPrimaryContainer = Color(0xFF3E2600),
-    darkPrimary = Color(0xFFFFD166),
-    darkOnPrimary = Color(0xFF2B1A00),
-    darkPrimaryContainer = Color(0xFF473100),
+    darkPrimary = Color(0xFFE7B752),
+    darkOnPrimary = Color(0xFF1A1304),
+    darkPrimaryContainer = Color(0xFF282010),
     darkOnPrimaryContainer = Color(0xFFFFE8B3),
 )
 

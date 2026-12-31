@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
@@ -192,7 +195,9 @@ class KeyNavigationFlowTest {
         app.press(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 3)
 
         app.note.assertItemChecked("Bins")
-        app.composeRule.onNodeWithText("[ ] Bins", substring = true).assertDoesNotExist()
+        app.composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off),
+        ).assertDoesNotExist()
         assertTrue(
             "the tick must be in the real database, not just on screen",
             runBlocking { repository.getNote(noteId) }!!.activeItems.single().checked,

@@ -30,8 +30,8 @@ class ThemeTest {
 
     @Test
     fun `notesColorScheme selects the scheme for the theme`() {
-        assertEquals(Color(0xFFFFD166), notesColorScheme(darkTheme = true).primary)
-        assertEquals(Color(0xFF945E00), notesColorScheme(darkTheme = false).primary)
+        assertEquals(Color(0xFFE7B752), notesColorScheme(darkTheme = true).primary)
+        assertEquals(Color(0xFF9A6810), notesColorScheme(darkTheme = false).primary)
     }
 
     @Test

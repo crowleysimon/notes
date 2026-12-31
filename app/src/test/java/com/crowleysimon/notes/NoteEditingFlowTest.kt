@@ -3,6 +3,9 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
@@ -278,11 +281,11 @@ class NoteEditingFlowTest {
         val id = seedChecklist("Chores", listOf("Bins", "Wash"))
 
         app.list.openNote("Chores")
-        app.composeRule.onNodeWithText("[ ] Bins", substring = true).assertExists()
+        app.note.assertItemUnchecked("Bins")
 
         app.note.toggleFocusedItem()
 
-        app.composeRule.onNodeWithText("[x] Bins", substring = true).assertExists()
+        app.note.assertItemChecked("Bins")
         val item = runBlocking { repository.getNote(id) }!!.activeItems.single { it.text == "Bins" }
         assertTrue("the tick must be persisted, not just rendered", item.checked)
         assertEquals("one of two items is done", 1, notes().single().checkedCount)
@@ -295,7 +298,7 @@ class NoteEditingFlowTest {
 
         app.list.openNote("Chores")
         app.note.toggleFocusedItem()
-        assertTrue(onScreen("[x] Bins"))
+        app.note.assertItemChecked("Bins")
 
         app.back()
         app.composeRule.onNodeWithText("Chores").assertExists()
@@ -306,7 +309,9 @@ class NoteEditingFlowTest {
 
         app.list.openNote("Chores")
 
-        app.composeRule.onNodeWithText("[x] Bins", substring = true).assertExists()
+        app.composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+        ).assertExists()
         assertTrue(
             "and it is still checked in the database",
             runBlocking { repository.getNote(id) }!!.activeItems.single { it.text == "Bins" }.checked,

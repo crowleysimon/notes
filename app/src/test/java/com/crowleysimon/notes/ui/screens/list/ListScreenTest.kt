@@ -146,11 +146,11 @@ class ListScreenTest {
         setScreen()
 
         composeRule.onNodeWithText(str(R.string.list_empty)).assertIsDisplayed()
-        // ScreenHeader prefixes its subtitle with two spaces, hence "  0".
-        composeRule.onNodeWithText("  0").assertIsDisplayed()
+        // v2 ScreenHeader right-aligns its subtitle without leading spaces.
+        composeRule.onNodeWithText("0").assertIsDisplayed()
         assertEquals(
             1,
-            composeRule.onAllNodesWithText("  0").fetchSemanticsNodes().size,
+            composeRule.onAllNodesWithText("0").fetchSemanticsNodes().size,
         )
     }
 

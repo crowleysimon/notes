@@ -72,8 +72,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.crowleysimon.notes.R
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
+import com.crowleysimon.family.ui.theme.FamilyMotion
 import com.crowleysimon.family.ui.icons.FamilyIcons
 import com.crowleysimon.notes.ui.theme.LocalNotesAccents
 import com.crowleysimon.notes.voice.VoiceError
@@ -280,46 +281,35 @@ fun DictateScreen(
         when {
             mode is CaptureMode.Saved ||
                 mode is CaptureMode.Saving ||
-                mode is CaptureMode.SaveFailed -> HintBar(hints = emptyList())
-            mode is CaptureMode.NothingHeard -> HintBar(
-                hints = if (nothingHeardRowFocused) {
-                    // The focused row consumes OK and runs "Type instead", and
-                    // Down no longer moves anywhere, so name only what works.
-                    listOf(
-                        Hint("OK", stringResource(R.string.dictate_type_instead), typeInstead),
+                mode is CaptureMode.SaveFailed -> SoftkeyBar()
+            mode is CaptureMode.NothingHeard -> if (nothingHeardRowFocused) {
+                SoftkeyBar(
+                    center = Softkey("OK", stringResource(R.string.dictate_type_instead), typeInstead),
+                )
+            } else {
+                SoftkeyBar(
+                    left = Softkey("OK", stringResource(R.string.dictate_try_again), viewModel::tryAgain),
+                    right = Softkey("▼", stringResource(R.string.dictate_type_instead), typeInstead),
+                )
+            }
+            hasError -> SoftkeyBar(
+                center = if (openSettingsFocused && permissionError) {
+                    Softkey(
+                        key = "OK",
+                        label = stringResource(R.string.voice_permission_open_settings),
+                        onClick = openSettings,
                     )
                 } else {
-                    listOf(
-                        Hint("OK", stringResource(R.string.dictate_try_again), viewModel::tryAgain),
-                        Hint("▼", stringResource(R.string.dictate_type_instead), typeInstead),
+                    Softkey(
+                        key = "OK",
+                        label = stringResource(R.string.dictate_type_instead),
+                        onClick = typeInstead,
                     )
                 },
             )
-            hasError -> HintBar(
-                hints = listOf(
-                    // A focused fallback row consumes OK and runs its own click.
-                    // Name that action here; only the unfocused screen keeps
-                    // the "Type instead" default.
-                    if (openSettingsFocused && permissionError) {
-                        Hint(
-                            key = "OK",
-                            label = stringResource(R.string.voice_permission_open_settings),
-                            onClick = openSettings,
-                        )
-                    } else {
-                        Hint(
-                            key = "OK",
-                            label = stringResource(R.string.dictate_type_instead),
-                            onClick = typeInstead,
-                        )
-                    },
-                ),
-            )
-            permissionPending -> HintBar(hints = emptyList())
-            else -> HintBar(
-                hints = listOf(
-                    Hint("OK", stringResource(R.string.dictate_stop), { viewModel.stopAndSave(appendToNoteId) }),
-                ),
+            permissionPending -> SoftkeyBar()
+            else -> SoftkeyBar(
+                center = Softkey("OK", stringResource(R.string.dictate_stop), { viewModel.stopAndSave(appendToNoteId) }),
             )
         }
     }
@@ -863,10 +853,10 @@ private fun StatusEntrance(content: @Composable () -> Unit) {
     val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
     AnimatedVisibility(
         visibleState = visibleState,
-        enter = fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()) +
+        enter = fadeIn(animationSpec = FamilyMotion.fastSpec()) +
             scaleIn(
                 initialScale = 0.96f,
-                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                animationSpec = FamilyMotion.fastSpec(),
             ),
         label = "statusEntrance",
     ) {

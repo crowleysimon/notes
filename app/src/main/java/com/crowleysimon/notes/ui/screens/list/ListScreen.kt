@@ -25,11 +25,12 @@ import com.crowleysimon.notes.data.NoteListItem
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.EmptyState
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
-import com.crowleysimon.family.ui.icons.FamilyIcons
-import com.crowleysimon.notes.ui.components.ReminderIndicator
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
+import com.crowleysimon.family.ui.icons.FamilyIcons
+import com.crowleysimon.family.ui.theme.FamilyTheme
+import com.crowleysimon.notes.ui.components.ReminderIndicator
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.HardwareKey
 
@@ -47,6 +48,7 @@ fun ListScreen(
         if (notes.isEmpty()) {
             EmptyState(
                 title = stringResource(R.string.list_empty),
+                icon = FamilyIcons.FileText,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -61,12 +63,10 @@ fun ListScreen(
                 NoteRow(note = note, focused = focused, onClick = { onOpenNote(note.id) })
             }
         }
-        HintBar(
-            hints = listOf(
-                Hint("Call", stringResource(R.string.list_new), { controller.handleKey(HardwareKey.Call) }),
-                Hint("#", stringResource(R.string.common_find), { controller.handleKey(HardwareKey.Pound) }),
-                Hint("*", stringResource(R.string.common_more), { controller.handleKey(HardwareKey.Star) }),
-            ),
+        SoftkeyBar(
+            left = Softkey("Call", stringResource(R.string.list_new), { controller.handleKey(HardwareKey.Call) }),
+            center = Softkey("*", stringResource(R.string.common_more), { controller.handleKey(HardwareKey.Star) }),
+            right = Softkey("#", stringResource(R.string.common_find), { controller.handleKey(HardwareKey.Pound) }),
         )
     }
 }

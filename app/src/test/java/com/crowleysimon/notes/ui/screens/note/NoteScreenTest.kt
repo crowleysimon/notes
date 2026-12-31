@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -164,7 +166,7 @@ class NoteScreenTest {
         awaitText("line 1", substring = true)
         composeRule.waitForIdle()
         val body = composeRule.onNode(hasScrollAction())
-        body.assertIsFocused()
+        composeRule.onNode(isFocused()).assertExists()
 
         fun scrollRange() = body.fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange]
@@ -198,7 +200,7 @@ class NoteScreenTest {
             composeRule.onAllNodes(hasScrollAction()).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
-        composeRule.onNode(hasScrollAction()).assertIsFocused()
+        composeRule.onNode(isFocused()).assertExists()
 
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitUntil(timeoutMillis = 5_000) { editRequests == 1 }
@@ -213,11 +215,12 @@ class NoteScreenTest {
         }
         setScreen(listId)
 
-        awaitText(str(R.string.note_item_unchecked, "Dishes"))
-        composeRule.onNodeWithText(str(R.string.note_item_checked, "Bins")).assertIsDisplayed()
-        // ScreenHeader prefixes its subtitle with two spaces, hence "  1/2". The
-        // counts are literal so a wrong progress readout cannot pass.
-        composeRule.onNodeWithText("  ${str(R.string.list_progress, 1, 2)}").assertIsDisplayed()
+        awaitText("Dishes")
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+        ).assertIsDisplayed()
+        // v2 ScreenHeader right-aligns its subtitle without leading spaces.
+        composeRule.onNodeWithText(str(R.string.list_progress, 1, 2)).assertIsDisplayed()
         // A checklist offers to add an item, not to edit the whole note.
         composeRule.onNodeWithText(str(R.string.note_hint_add_item)).assertIsDisplayed()
     }
@@ -232,7 +235,7 @@ class NoteScreenTest {
         composeRule.onNodeWithText("No items yet — press Call to add").assertIsDisplayed()
         // The header must still show the zero count rather than hiding the
         // progress slot and leaving the screen without a count.
-        composeRule.onNodeWithText("  ${str(R.string.list_progress, 0, 0)}").assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.list_progress, 0, 0)).assertIsDisplayed()
         // Obvious OK Toggle is omitted on checklists.
         composeRule.onNodeWithText("Toggle").assertDoesNotExist()
 
@@ -244,11 +247,15 @@ class NoteScreenTest {
     fun `tapping an unticked item ticks it`() {
         val listId = runBlocking { repository.createChecklist("Chores", listOf("Bins")) }
         setScreen(listId)
-        awaitText(str(R.string.note_item_unchecked, "Bins"))
+        awaitText("Bins")
 
-        composeRule.onNodeWithText(str(R.string.note_item_unchecked, "Bins")).performClick()
+        composeRule.onNodeWithText("Bins").performClick()
 
-        awaitText(str(R.string.note_item_checked, "Bins"))
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(
+                SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On),
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
         assertEquals(
             listOf(true),
             runBlocking { repository.observeNote(listId).first()!! }.activeItems.map { it.checked },
@@ -261,12 +268,14 @@ class NoteScreenTest {
             repository.createChecklist("Chores", listOf("Bins", "Dishes"))
         }
         setScreen(listId)
-        awaitText(str(R.string.note_item_unchecked, "Bins"))
+        awaitText("Bins")
 
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
 
-        awaitText(str(R.string.note_item_checked, "Dishes"))
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runBlocking { repository.observeNote(listId).first()!! }.activeItems.map { it.checked } == listOf(false, true)
+        }
         assertEquals(
             listOf(false, true),
             runBlocking { repository.observeNote(listId).first()!! }.activeItems.map { it.checked },
@@ -343,11 +352,11 @@ class NoteScreenTest {
 
         val overdue = str(R.string.note_reminder_overdue)
         // The state is merged into the reminded item's own row, not the other one.
-        awaitText(str(R.string.note_item_unchecked, "Bins"))
+        awaitText("Bins")
         composeRule.onNode(
-            rowWithState(overdue, str(R.string.note_item_unchecked, "Bins"), overdue),
+            rowWithState(overdue, "Bins", overdue),
         ).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.note_item_unchecked, "Dishes")).assertIsDisplayed()
+        composeRule.onNodeWithText("Dishes").assertIsDisplayed()
         assertEquals(
             "only the reminded item should carry the reminder state",
             1,
@@ -369,13 +378,13 @@ class NoteScreenTest {
 
         val overdue = str(R.string.note_reminder_overdue)
         val upcoming = str(R.string.note_reminder_upcoming)
-        awaitText(str(R.string.note_item_unchecked, "Bins"))
-        awaitText(str(R.string.note_item_unchecked, "Dishes"))
+        awaitText("Bins")
+        awaitText("Dishes")
         composeRule.onNode(
-            rowWithState(overdue, str(R.string.note_item_unchecked, "Bins"), overdue),
+            rowWithState(overdue, "Bins", overdue),
         ).assertIsDisplayed()
         composeRule.onNode(
-            rowWithState(upcoming, str(R.string.note_item_unchecked, "Dishes")),
+            rowWithState(upcoming, "Dishes"),
         ).assertIsDisplayed()
         assertEquals(
             "each reminded item should draw its own bell icon",

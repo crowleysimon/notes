@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
+import com.crowleysimon.family.ui.theme.FamilyMotion
 import com.crowleysimon.notes.ui.nav.AppController
 import com.crowleysimon.notes.ui.nav.MoreContext
 import com.crowleysimon.notes.ui.nav.Navigator
@@ -39,8 +40,8 @@ import com.crowleysimon.notes.ui.screens.settings.SettingsScreen
 fun NotesRoot(navigator: Navigator, controller: AppController) {
     BackHandler(enabled = navigator.canGoBack) { navigator.pop() }
 
-    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val spatial = FamilyMotion.fastSpec<IntOffset>()
+    val effects = FamilyMotion.fastSpec<Float>()
     // Per-screen saveable state (focus/selection memory). The holder is keyed by
     // Screen.saveKey(), so a screen's rememberSaveable selection survives leaving
     // composition and is restored when the screen is revisited. Without it every

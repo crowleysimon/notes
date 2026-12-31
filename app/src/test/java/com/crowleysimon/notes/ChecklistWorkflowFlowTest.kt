@@ -208,7 +208,7 @@ class ChecklistWorkflowFlowTest {
         app.more.confirmDeleteDialog()
 
         app.await(timeoutMillis = 5_000) {
-            !onScreen("[ ] Second task") && onScreen("  0/1")
+            !onScreen("Second task") && onScreen("0/1")
         }
         val remaining = runBlocking { repository.getNote(checklistId)!!.activeItems }
         assertEquals(listOf("First task"), remaining.map { it.text })
