@@ -12,8 +12,10 @@ import com.crowleysimon.notes.data.ReminderTarget
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -27,6 +29,7 @@ class AlarmReminderSchedulerTest {
     private lateinit var context: Context
     private lateinit var alarmManager: AlarmManager
     private lateinit var database: NotesDatabase
+    private lateinit var repository: NotesRepository
     private lateinit var scheduler: AlarmReminderScheduler
 
     private val clock = Clock.fixed(Instant.parse("2026-09-11T10:00:00Z"), ZoneId.of("UTC"))
@@ -38,10 +41,12 @@ class AlarmReminderSchedulerTest {
         database = Room.inMemoryDatabaseBuilder(context, NotesDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        repository = NotesRepository(database.notesDao(), clock)
         scheduler = AlarmReminderScheduler(
             context,
             alarmManager,
-            NotesRepository(database.notesDao(), clock),
+            repository,
+            clock,
         )
     }
 
@@ -52,12 +57,14 @@ class AlarmReminderSchedulerTest {
 
     @Test
     fun `schedule then cancel removes the alarm`() {
-        val target = ReminderTarget("note-1", null, "Call Mum", "Call Mum")
+        val target = runBlocking {
+            repository.createTextNote("Call Mum").let { ReminderTarget(it, null, "Call Mum", "Call Mum") }
+        }
 
-        scheduler.schedule(target, clock.millis() + 60_000)
+        runBlocking { scheduler.schedule(target, clock.millis() + 60_000) }
         assertEquals(1, shadowOf(alarmManager).scheduledAlarms.size)
 
-        scheduler.cancel(target)
+        runBlocking { scheduler.cancel(target) }
 
         assertTrue(shadowOf(alarmManager).scheduledAlarms.isEmpty())
     }
@@ -66,10 +73,29 @@ class AlarmReminderSchedulerTest {
     fun `cancel without a scheduled alarm does not create a pending intent`() {
         val target = ReminderTarget("missing", "item-1", "Text", "Note")
 
-        scheduler.cancel(target)
+        runBlocking { scheduler.cancel(target) }
 
         assertTrue(shadowOf(alarmManager).scheduledAlarms.isEmpty())
         assertNull(pendingIntent(target))
+    }
+
+    @Test
+    fun `colliding legacy hashes retain separate complete alarm identities`() {
+        val targets = listOf("AaAa", "BBBB").map { id ->
+            runBlocking { database.notesDao().createTextNote(id, "note $id", 0, 0, "collision-$id") }
+            ReminderTarget(id, null, "", "")
+        }
+        val operations = targets.map { runBlocking { repository.cancelReminder(it) } }
+            .let { runBlocking { repository.reminderOperations() } }
+        assertEquals(AlarmReminderScheduler.legacyRequest(targets[0]), AlarmReminderScheduler.legacyRequest(targets[1]))
+        assertNotEquals(operations[0].requestCode, operations[1].requestCode)
+        assertNotEquals(scheduler.reminderUri(operations[0]), scheduler.reminderUri(operations[1]))
+        operations.forEach { operation ->
+            assertTrue(scheduler.reminderUri(operation).toString().contains(operation.noteId))
+        }
+
+        runBlocking { targets.forEach { scheduler.schedule(it, clock.millis() + 60_000) } }
+        assertEquals(2, shadowOf(alarmManager).scheduledAlarms.size)
     }
 
     private fun pendingIntent(target: ReminderTarget): PendingIntent? =

@@ -8,14 +8,14 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.ExportSerializer
+import com.crowleysimon.notes.data.InMemoryDocumentsProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.data.SafeDocumentWriter
 import com.crowleysimon.notes.settings.HintBarStyle
 import com.crowleysimon.notes.settings.SettingsStore
 import com.crowleysimon.notes.settings.ThemeMode
 import com.crowleysimon.notes.testing.MainDispatcherRule
-import java.io.IOException
-import java.io.OutputStream
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -27,12 +27,12 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsViewModelTest {
@@ -67,6 +67,7 @@ class SettingsViewModelTest {
         ExportSerializer(NotesRepository(database.notesDao(), clock), clock),
         clock,
         settings,
+        SafeDocumentWriter(),
     )
 
     @Test
@@ -112,23 +113,23 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `failed export deletes the partial document and reports failure`() = runTest {
+    fun `provider creation failure preserves the previous export and reports failure`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val resolver = context.contentResolver
-        val uri = Uri.parse("content://test/notes.json")
-        val failing = object : OutputStream() {
-            override fun write(b: Int) {
-                throw IOException("disk full")
-            }
-        }
-        shadowOf(resolver).registerOutputStream(uri, failing)
-        val viewModel = viewModel()
+        val directory = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/tree/folder")
+        val previous = Uri.parse("content://${InMemoryDocumentsProvider.EXPORT_AUTHORITY}/document/last-good")
+        val provider = InMemoryDocumentsProvider.register(resolver)
+        provider.documents[previous] = "last good".toByteArray()
+        provider.creationFailure = SecurityException("No persisted directory grant")
         val result = CompletableDeferred<Boolean>()
 
-        viewModel.exportJson(resolver, uri) { result.complete(it) }
+        viewModel().exportJson(resolver, directory) { result.complete(it) }
 
         assertFalse(result.await())
-        assertEquals(listOf(uri), shadowOf(resolver).deletedUris)
+        assertEquals("last good", provider.documents[previous]!!.decodeToString())
+        assertTrue(provider.created.isEmpty())
+        assertTrue(provider.opens.isEmpty())
+        assertTrue(provider.deletions.isEmpty())
     }
 
     /**

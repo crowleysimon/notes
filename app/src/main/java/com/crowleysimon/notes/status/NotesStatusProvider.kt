@@ -8,6 +8,10 @@ import android.database.MatrixCursor
 import android.net.Uri
 import com.crowleysimon.family.ui.status.FamilyStatusContract
 
+internal var notesStatusPermissionCheck: (android.content.Context) -> Int = {
+    it.checkCallingPermission(NotesStatusProvider.READ_STATUS_PERMISSION)
+}
+
 /**
  * Exported read-only ContentProvider exposing Notes' next active or overdue
  * reminder for the Launcher glanceable status strip.
@@ -31,6 +35,12 @@ class NotesStatusProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        val callingContext = context ?: throw SecurityException("Notes provider is not attached")
+        if (notesStatusPermissionCheck(callingContext) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            throw SecurityException("READ_STATUS is required to read Notes reminders")
+        }
         val columns = projection?.takeIf { it.isNotEmpty() } ?: FamilyStatusContract.Notes.PROJECTION
         val cursor = MatrixCursor(columns)
         if (uriMatcher.match(uri) != CODE_SUMMARY) {
@@ -77,7 +87,8 @@ class NotesStatusProvider : ContentProvider() {
         throw UnsupportedOperationException("NotesStatusProvider is read-only")
     }
 
-    private companion object {
-        const val CODE_SUMMARY = 1
+    companion object {
+        const val READ_STATUS_PERMISSION = "com.crowleysimon.family.permission.READ_STATUS"
+        private const val CODE_SUMMARY = 1
     }
 }

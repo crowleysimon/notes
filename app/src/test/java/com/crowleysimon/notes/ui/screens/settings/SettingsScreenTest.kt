@@ -19,6 +19,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.ExportSerializer
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
+import com.crowleysimon.notes.data.SafeDocumentWriter
 import com.crowleysimon.notes.settings.SettingsStore
 import java.io.File
 import java.time.Clock
@@ -69,6 +70,7 @@ class SettingsScreenTest {
             ExportSerializer(NotesRepository(database.notesDao(), clock), clock),
             clock,
             settings,
+            SafeDocumentWriter(),
         ).also { viewModels += it }
     }
 

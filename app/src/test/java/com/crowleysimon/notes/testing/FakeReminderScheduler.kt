@@ -8,11 +8,11 @@ class FakeReminderScheduler : ReminderScheduler {
     val cancelled = mutableListOf<ReminderTarget>()
     var rescheduleAllCalls = 0
 
-    override fun schedule(target: ReminderTarget, atMillis: Long) {
+    override suspend fun schedule(target: ReminderTarget, atMillis: Long) {
         scheduled += target to atMillis
     }
 
-    override fun cancel(target: ReminderTarget) {
+    override suspend fun cancel(target: ReminderTarget) {
         cancelled += target
     }
 

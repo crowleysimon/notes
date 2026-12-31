@@ -47,7 +47,7 @@ class NoteViewModelTest {
         repository = NotesRepository(database.notesDao(), clock)
         viewModel = NoteViewModel(
                 repository,
-                ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context)),
+                ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context, repository)),
                 clock,
             )
     }

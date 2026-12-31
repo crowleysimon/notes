@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.crowleysimon.notes.R
 import com.crowleysimon.notes.data.DisplayTitles
+import com.crowleysimon.notes.data.MIGRATION_1_2
 import com.crowleysimon.notes.data.NotesDao
 import com.crowleysimon.notes.data.NotesDatabase
 import dagger.Module
@@ -19,7 +20,9 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): NotesDatabase =
-        Room.databaseBuilder(context, NotesDatabase::class.java, "notes.db").build()
+        Room.databaseBuilder(context, NotesDatabase::class.java, "notes.db")
+            .addMigrations(MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideNotesDao(database: NotesDatabase): NotesDao = database.notesDao()

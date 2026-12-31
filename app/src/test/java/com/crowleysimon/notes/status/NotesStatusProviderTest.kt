@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -36,6 +37,7 @@ class NotesStatusProviderTest {
     private lateinit var provider: NotesStatusProvider
     private lateinit var store: NotesStatusStore
     private lateinit var database: NotesDatabase
+    private lateinit var previousPermissionCheck: (Context) -> Int
 
     private val zone = ZoneId.of("UTC")
     // Tuesday 2026-09-15 10:00 UTC
@@ -43,6 +45,9 @@ class NotesStatusProviderTest {
 
     @Before
     fun setUp() {
+        previousPermissionCheck = notesStatusPermissionCheck
+        // Direct ContentProvider calls have no Binder caller identity in Robolectric.
+        notesStatusPermissionCheck = { android.content.pm.PackageManager.PERMISSION_GRANTED }
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("notes_status_snapshot", Context.MODE_PRIVATE)
             .edit()
@@ -60,7 +65,34 @@ class NotesStatusProviderTest {
 
     @After
     fun tearDown() {
+        notesStatusPermissionCheck = previousPermissionCheck
         database.close()
+    }
+
+    @Test
+    fun `foreign UID denied while allowed Launcher UID can read only the next summary`() {
+        val previous = notesStatusPermissionCheck
+        store.update(NotesStatusSnapshot(text = "Next reminder", dueEpochMs = 100, title = "Next"))
+        try {
+            notesStatusPermissionCheck = { android.content.pm.PackageManager.PERMISSION_DENIED }
+            assertThrows(SecurityException::class.java) {
+                provider.query(FamilyStatusContract.Notes.CONTENT_URI, null, null, null, null)
+            }
+            notesStatusPermissionCheck = { android.content.pm.PackageManager.PERMISSION_GRANTED }
+            provider.query(
+                FamilyStatusContract.Notes.CONTENT_URI,
+                arrayOf(FamilyStatusContract.COL_TEXT),
+                null,
+                null,
+                null,
+            ).use {
+                assertEquals(1, it.columnCount)
+                assertTrue(it.moveToFirst())
+                assertEquals("Next reminder", it.getString(0))
+            }
+        } finally {
+            notesStatusPermissionCheck = previous
+        }
     }
 
     @Test

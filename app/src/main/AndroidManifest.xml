@@ -7,6 +7,12 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Launcher requests this exact shared permission; only the Family signing key can read reminders. -->
+    <permission
+        android:name="com.crowleysimon.family.permission.READ_STATUS"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.crowleysimon.family.permission.READ_STATUS" />
+
     <application
         android:name=".NotesApplication"
         android:allowBackup="true"
@@ -82,7 +88,8 @@
         <provider
             android:name=".status.NotesStatusProvider"
             android:authorities="com.crowleysimon.notes.status"
-            android:exported="true" />
+            android:exported="true"
+            android:readPermission="com.crowleysimon.family.permission.READ_STATUS" />
     </application>
 
 </manifest>

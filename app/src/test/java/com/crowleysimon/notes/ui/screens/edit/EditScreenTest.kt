@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -100,7 +101,8 @@ class EditScreenTest {
         controller = AppController(Navigator())
         viewModel = EditViewModel(
             repository,
-            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context)),
+            ReminderCleanup(repository, FakeReminderScheduler(), ReminderNotifications(context, repository)),
+            SavedStateHandle(),
         ).also { viewModels += it }
     }
 
@@ -435,7 +437,8 @@ class EditScreenTest {
         val loadingRepository = NotesRepository(GatedObserveDao(database.notesDao(), gate), clock)
         val loadingViewModel = EditViewModel(
             loadingRepository,
-            ReminderCleanup(loadingRepository, FakeReminderScheduler(), ReminderNotifications(context)),
+            ReminderCleanup(loadingRepository, FakeReminderScheduler(), ReminderNotifications(context, loadingRepository)),
+            SavedStateHandle(),
         ).also { viewModels += it }
         setScreen(noteId, editViewModel = loadingViewModel)
 

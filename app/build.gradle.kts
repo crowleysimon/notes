@@ -57,6 +57,12 @@ android {
             }
         }
     }
+    sourceSets {
+        getByName("androidTest").assets.srcDir("schemas")
+        // Robolectric uses the Android variant's instrumentation and merged assets.
+        // Keep the real exported schema fixtures in debug/test only, out of release.
+        getByName("debug").assets.srcDir("schemas")
+    }
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -94,6 +100,12 @@ android {
     buildFeatures {
         compose = true
     }
+    defaultConfig {
+        // KSP writes one versioned, reviewable schema per application variant.
+        javaCompileOptions {
+            annotationProcessorOptions.argument("room.schemaLocation", "$projectDir/schemas")
+        }
+    }
     lint {
         abortOnError = true
         warningsAsErrors = false
@@ -102,6 +114,11 @@ android {
         unitTests {
             isIncludeAndroidResources = true
         }
+    }
+    defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["migration_test_helper_classname"] =
+            "com.crowleysimon.notes.ArchitecturePersistenceTest"
     }
 }
 
@@ -154,8 +171,12 @@ tasks.withType<Test>().configureEach {
     }
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
 dependencies {
-    implementation(libs.family.ui)
+    testImplementation(libs.family.ui)
+
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
@@ -172,6 +193,8 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
+    compileOnly(libs.family.ui)
+    releaseImplementation(libs.family.ui)
     compileOnly(libs.errorprone.annotations)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.datastore.preferences)
@@ -193,6 +216,7 @@ dependencies {
     testImplementation(libs.hilt.android)
     kspTest(libs.hilt.compiler)
 
+    debugImplementation(libs.family.ui)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

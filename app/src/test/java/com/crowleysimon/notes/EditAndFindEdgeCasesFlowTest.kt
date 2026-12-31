@@ -3,28 +3,17 @@ package com.crowleysimon.notes
 import android.Manifest
 import android.app.Application
 import android.view.KeyEvent
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.test.ComposeUiTestConfig
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.notes.data.NotesDatabase
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.testing.GrantPostNotificationsRule
-import com.crowleysimon.notes.testing.dispatchKey
-import com.crowleysimon.notes.testing.dispatchKeyDown
-import com.crowleysimon.notes.testing.dispatchKeyUp
+import com.crowleysimon.notes.testing.robots.NotesAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import javax.inject.Inject
-import kotlin.time.Duration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -58,9 +47,7 @@ class EditAndFindEdgeCasesFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>(
-        ComposeUiTestConfig(inputMode = InputMode.Keyboard, testTimeout = Duration.INFINITE),
-    )
+    val app = NotesAppRobot.keyboardWithInfiniteTimeout()
 
     @Inject
     lateinit var repository: NotesRepository
@@ -76,55 +63,33 @@ class EditAndFindEdgeCasesFlowTest {
         runBlocking { database.clearAllTables() }
     }
 
-    private fun press(keyCode: Int, repeatCount: Int = 0) {
-        composeRule.runOnUiThread { composeRule.activity.dispatchKey(keyCode, repeatCount) }
-        composeRule.waitForIdle()
-    }
-
-    private fun held(keyCode: Int, repeats: Int = 3) {
-        for (repeat in 0..repeats) {
-            composeRule.runOnUiThread { composeRule.activity.dispatchKeyDown(keyCode, repeat) }
-            composeRule.waitForIdle()
-        }
-        composeRule.runOnUiThread { composeRule.activity.dispatchKeyUp(keyCode, repeats) }
-        composeRule.waitForIdle()
-    }
-
-    private fun pressBack() {
-        composeRule.activityRule.scenario.onActivity {
-            it.onBackPressedDispatcher.onBackPressed()
-        }
-        composeRule.waitForIdle()
-    }
-
     private fun onScreen(text: String): Boolean =
-        composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        app.composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun awaitText(text: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000) { onScreen(text) }
+        app.await(timeoutMillis = 5_000) { onScreen(text) }
     }
 
     @Test
     fun `hardware digit keys type literal digits in the editor and a held digit inserts once`() {
-        awaitText("No notes yet")
+        app.list.awaitEmpty()
 
-        press(KeyEvent.KEYCODE_STAR)
-        awaitText("New text note")
-        press(KeyEvent.KEYCODE_1)
+        app.list.openMore()
+        app.more.awaitListMenu()
+        app.more.newTextNoteByShortcut()
         awaitText("Save · changes are kept")
 
-        press(KeyEvent.KEYCODE_2)
-        press(KeyEvent.KEYCODE_0)
-        held(KeyEvent.KEYCODE_2, repeats = 3)
-        press(KeyEvent.KEYCODE_6)
+        app.press(KeyEvent.KEYCODE_2)
+        app.press(KeyEvent.KEYCODE_0)
+        app.hold(KeyEvent.KEYCODE_2, repeats = 3)
+        app.press(KeyEvent.KEYCODE_6)
 
-        composeRule.onNode(hasSetTextAction()).assertTextEquals("2026")
+        app.edit.assertFieldText("2026")
 
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.edit.saveViaKeyboard()
 
         awaitText("2026")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
+        app.await(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
         val notes = runBlocking { repository.observeNotes().first() }
         assertEquals(1, notes.size)
         assertEquals("2026", notes.single().title)
@@ -134,24 +99,23 @@ class EditAndFindEdgeCasesFlowTest {
     fun `Up from Save returns focus to the editor field so typing continues before saving`() {
         val id = runBlocking { repository.createTextNote("Hello") }
 
+        app.list.awaitNote("Hello")
+        app.list.openFocused()
         awaitText("Hello")
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("Hello")
-        press(KeyEvent.KEYCODE_CALL)
+        app.note.openEditor()
         awaitText("Save · changes are kept")
 
         // Down moves focus to Save; Up must return focus to the text field.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_UP)
+        app.edit.focusSave()
+        app.edit.focusField()
 
         // Literal digit entry only lands when the text field has focus again.
-        press(KeyEvent.KEYCODE_9)
-        composeRule.onNode(hasSetTextAction()).assertTextEquals("Hello9")
+        app.press(KeyEvent.KEYCODE_9)
+        app.edit.assertFieldText("Hello9")
 
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.edit.saveViaKeyboard()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
+        app.await(timeoutMillis = 5_000) { !onScreen("Save · changes are kept") }
         assertEquals("Hello9", runBlocking { repository.getNote(id) }!!.note.body)
     }
 
@@ -159,29 +123,26 @@ class EditAndFindEdgeCasesFlowTest {
     fun `saving a draft whose note was deleted underneath shows an error and Back discards`() {
         val id = runBlocking { repository.createTextNote("Vanishing note") }
 
+        app.list.awaitNote("Vanishing note")
+        app.list.openFocused()
         awaitText("Vanishing note")
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        awaitText("Vanishing note")
-        press(KeyEvent.KEYCODE_CALL)
+        app.note.openEditor()
         awaitText("Save · changes are kept")
 
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("Unsaved edits")
-        composeRule.waitForIdle()
+        app.edit.replaceText("Unsaved edits")
 
         // Delete the note underneath the open editor.
         runBlocking { repository.deleteNote(id) }
 
         // Attempting to save must keep the editor open with the draft and show the error.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.edit.saveViaKeyboard()
 
-        awaitText("Save failed — note not found")
-        composeRule.onNodeWithTag("edit-save-error").assertIsDisplayed()
-        composeRule.onNode(hasSetTextAction()).assertTextEquals("Unsaved edits")
+        app.edit.awaitSaveError("Save failed — note not found")
+        app.edit.assertFieldText("Unsaved edits")
 
         // Back is now the explicit discard and closes the editor.
-        pressBack()
-        awaitText("Note not found")
+        app.dispatchBack()
+        app.note.awaitNotFound()
         assertTrue(
             "discarding after save failure must not recreate the deleted note",
             runBlocking { repository.observeNotes().first() }.isEmpty(),
@@ -195,20 +156,20 @@ class EditAndFindEdgeCasesFlowTest {
             repository.createTextNote("Shopping list\nMilk and eggs")
         }
 
+        app.list.awaitNote("Invoice 2026")
+        app.list.openFind()
+        app.find.awaitShown()
+
+        app.press(KeyEvent.KEYCODE_2)
+        app.press(KeyEvent.KEYCODE_0)
+        app.hold(KeyEvent.KEYCODE_2, repeats = 3)
+        app.press(KeyEvent.KEYCODE_6)
+
         awaitText("Invoice 2026")
-        press(KeyEvent.KEYCODE_POUND)
-        awaitText("Find: ")
+        app.await(timeoutMillis = 5_000) { !onScreen("Shopping list") }
 
-        press(KeyEvent.KEYCODE_2)
-        press(KeyEvent.KEYCODE_0)
-        held(KeyEvent.KEYCODE_2, repeats = 3)
-        press(KeyEvent.KEYCODE_6)
-
-        awaitText("Invoice 2026")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("Shopping list") }
-
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.find.focusFirstResult()
+        app.find.openFocusedResult()
         awaitText("Paid in full")
     }
 
@@ -219,28 +180,26 @@ class EditAndFindEdgeCasesFlowTest {
             repository.createTextNote("1000 items\nPending backlog")
         }
 
-        awaitText("100% done")
-        press(KeyEvent.KEYCODE_POUND)
-        awaitText("Find: ")
+        app.list.awaitNote("100% done")
+        app.list.openFind()
+        app.find.awaitShown()
 
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("100")
-        composeRule.waitForIdle()
+        app.find.replaceQuery("100")
         awaitText("100% done")
         awaitText("1000 items")
 
         // Move focus down into results, then Up from row 0 back to the query field.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_UP)
+        app.find.focusFirstResult()
+        app.find.focusQueryField()
 
         // Refine to "100%": `%` must match literally, not as a SQL LIKE wildcard.
-        composeRule.onNode(hasSetTextAction()).performTextReplacement("100%")
-        composeRule.waitForIdle()
+        app.find.replaceQuery("100%")
         awaitText("100% done")
-        composeRule.waitUntil(timeoutMillis = 5_000) { !onScreen("1000 items") }
+        app.await(timeoutMillis = 5_000) { !onScreen("1000 items") }
 
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.find.focusFirstResult()
+        app.find.openFocusedResult()
         awaitText("Finished milestone")
-        composeRule.onNodeWithText("Pending backlog", substring = true).assertDoesNotExist()
+        app.composeRule.onNodeWithText("Pending backlog", substring = true).assertDoesNotExist()
     }
 }

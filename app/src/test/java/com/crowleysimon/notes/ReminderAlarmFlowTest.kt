@@ -16,6 +16,7 @@ import com.crowleysimon.notes.data.NoteListItem
 import com.crowleysimon.notes.data.NotesRepository
 import com.crowleysimon.notes.data.ReminderTarget
 import com.crowleysimon.notes.reminders.ReminderActionHandler
+import com.crowleysimon.notes.reminders.AlarmReminderScheduler
 import com.crowleysimon.notes.reminders.ReminderNotifications
 import com.crowleysimon.notes.reminders.ReminderCleanup
 import com.crowleysimon.notes.reminders.ReminderReceiver
@@ -199,16 +200,16 @@ class ReminderAlarmFlowTest {
     /**
      * The end-to-end path a user relies on: a reminder in the database becomes a real
      * alarm with the right type, trigger time and intent, and firing it posts a real
-     * notification whose title and text are the note's while clearing the stored
-     * reminder so it cannot fire twice.
+     * notification whose title and text are the note's. That visible notification keeps
+     * the delivered due time so its guarded Snooze/Mark-done actions can resolve it.
      */
     @Test
-    fun an_armed_alarm_fires_into_a_real_notification_and_clears_the_reminder() {
+    fun an_armed_alarm_fires_into_a_real_notification_with_exact_token_actions() {
         val id = seedNote("Call the dentist")
         val at = System.currentTimeMillis() + 3_600_000
         runBlocking { repository.setNoteReminder(id, at) }
 
-        scheduler.schedule(target(id), at)
+        runBlocking { scheduler.schedule(target(id), at) }
 
         val alarm = scheduledAlarms().single()
         assertEquals(AlarmManager.RTC_WAKEUP, alarm.type)
@@ -234,8 +235,9 @@ class ReminderAlarmFlowTest {
         assertEquals("Call the dentist", titleOf(notification))
         assertEquals("Call the dentist", textOf(notification))
         assertEquals("Snooze and Mark done are the actions offered", 2, notification.actions.size)
-        assertNull(
-            "a fired reminder must not stay stored, or it would fire again",
+        assertEquals(
+            "a visible notification retains its exact token until Snooze or Mark done",
+            at,
             reminderOf(id),
         )
     }
@@ -251,7 +253,7 @@ class ReminderAlarmFlowTest {
         val id = seedNote("Take the bread out")
         val at = System.currentTimeMillis() + 60_000
         runBlocking { repository.setNoteReminder(id, at) }
-        scheduler.schedule(target(id), at)
+        runBlocking { scheduler.schedule(target(id), at) }
         fireOnlyAlarm()
         awaitCondition("the reminder notification") { posted().isNotEmpty() }
 
@@ -284,7 +286,7 @@ class ReminderAlarmFlowTest {
         val id = seedNote("Renew the parking permit")
         val at = System.currentTimeMillis() + 60_000
         runBlocking { repository.setNoteReminder(id, at) }
-        scheduler.schedule(target(id), at)
+        runBlocking { scheduler.schedule(target(id), at) }
         fireOnlyAlarm()
         awaitCondition("the reminder notification") { posted().isNotEmpty() }
 
@@ -308,8 +310,17 @@ class ReminderAlarmFlowTest {
     fun a_fired_alarm_clears_the_reminder_even_when_notifications_are_denied() {
         val id = seedNote("Water the plants")
         val at = System.currentTimeMillis() - 60_000
+        // Keep an already-armed, newly-due alarm while notifications are off. The scheduler
+        // deliberately cancels newly submitted past reminders instead of arming them again.
         runBlocking { repository.setNoteReminder(id, at) }
-        scheduler.schedule(target(id), at)
+        val pendingAlarm = runBlocking {
+            (scheduler as AlarmReminderScheduler).pendingIntentAt(
+                requireNotNull(repository.reminderOperation(target(id))),
+                at,
+                PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }!!
+        alarmManager().setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingAlarm)
         shadowOf(notificationManager()).setNotificationsEnabled(false)
 
         assertEquals("setup: the past reminder is stored", at, reminderOf(id))
@@ -339,7 +350,7 @@ class ReminderAlarmFlowTest {
         runBlocking { repository.setNoteReminder(id, at) }
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
 
-        scheduler.schedule(target(id), at)
+        runBlocking { scheduler.schedule(target(id), at) }
 
         val alarm = scheduledAlarms().single()
         assertEquals("the reminder must still be armed", at, alarm.triggerAtTime)
@@ -360,7 +371,7 @@ class ReminderAlarmFlowTest {
         runBlocking { repository.setNoteReminder(id, at) }
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
 
-        scheduler.schedule(target(id), at)
+        runBlocking { scheduler.schedule(target(id), at) }
 
         assertEquals(ShadowAlarmManager.WINDOW_EXACT, scheduledAlarms().single().windowLengthMs)
     }
@@ -523,10 +534,10 @@ class ReminderAlarmFlowTest {
         val id = seedNote("Ring the plumber")
         val at = System.currentTimeMillis() + 3_600_000
         runBlocking { repository.setNoteReminder(id, at) }
-        scheduler.schedule(target(id), at)
+        runBlocking { scheduler.schedule(target(id), at) }
         assertEquals(1, scheduledAlarms().size)
 
-        scheduler.cancel(target(id))
+        runBlocking { scheduler.cancel(target(id)) }
 
         assertTrue("cancelling must take the alarm away", scheduledAlarms().isEmpty())
     }
@@ -542,8 +553,8 @@ class ReminderAlarmFlowTest {
         val itemId = runBlocking { repository.appendItems(noteId, listOf("Masks"))[0] }
         val noteAt = System.currentTimeMillis() + 3_600_000
         val itemAt = System.currentTimeMillis() + 60_000
-        scheduler.schedule(target(noteId), noteAt)
-        scheduler.schedule(target(noteId, itemId), itemAt)
+        runBlocking { scheduler.schedule(target(noteId), noteAt) }
+        runBlocking { scheduler.schedule(target(noteId, itemId), itemAt) }
 
         val alarms = scheduledAlarms()
         assertEquals("the note and the item are two alarms", 2, alarms.size)
@@ -560,11 +571,11 @@ class ReminderAlarmFlowTest {
 
     /**
      * Firing an *item* reminder titles the notification with the checklist's title and
-     * the text with the item, clears only the item's stored reminder, and leaves the
-     * note's own reminder armed — the two are independent.
+     * the text with the item. Its visible actions retain the item's exact due-time token,
+     * while the note's own reminder stays untouched — the two are independent.
      */
     @Test
-    fun firing_an_item_reminder_clears_the_item_and_keeps_the_note() {
+    fun firing_an_item_reminder_keeps_exact_actions_and_keeps_the_note() {
         val noteId = seedNote("Shopping")
         val itemId = runBlocking { repository.appendItems(noteId, listOf("Blue disposable masks"))[0] }
         val noteAt = System.currentTimeMillis() + 3_600_000
@@ -586,8 +597,9 @@ class ReminderAlarmFlowTest {
         val notification = posted().single()
         assertEquals("Shopping", titleOf(notification))
         assertEquals("Blue disposable masks", textOf(notification))
-        assertNull(
-            "the item's reminder must be cleared",
+        assertEquals(
+            "visible item actions retain the exact delivered due-time token",
+            itemAt,
             itemReminderOf(noteId, itemId),
         )
         assertEquals(
@@ -632,13 +644,13 @@ class ReminderAlarmFlowTest {
         val deleted = seedNote("Deleted before it fired")
         val deletedAt = System.currentTimeMillis() + 60_000
         runBlocking { repository.setNoteReminder(deleted, deletedAt) }
-        scheduler.schedule(target(deleted), deletedAt)
+        runBlocking { scheduler.schedule(target(deleted), deletedAt) }
         runBlocking { repository.deleteNote(deleted) }
 
         val live = seedNote("Still here")
         val liveAt = System.currentTimeMillis() + 60_000
         runBlocking { repository.setNoteReminder(live, liveAt) }
-        scheduler.schedule(target(live), liveAt)
+        runBlocking { scheduler.schedule(target(live), liveAt) }
 
         fire(alarmFor(deleted))
         fire(alarmFor(live))
@@ -706,7 +718,7 @@ class ReminderAlarmFlowTest {
         val id = seedNote("Standup in five")
         val at = System.currentTimeMillis() + 60_000
         runBlocking { repository.setNoteReminder(id, at) }
-        scheduler.schedule(target(id), at)
+        runBlocking { scheduler.schedule(target(id), at) }
 
         fireOnlyAlarm()
 
